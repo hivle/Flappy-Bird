@@ -1,4 +1,4 @@
-console.log('[flappy] build 2026-04-23 anim-v5');
+console.log('[flappy] build 2026-11-27 v6');
 
 class Sprite {
     constructor(frames, x, y, speed) {
@@ -128,7 +128,10 @@ const game = {
     groundMovement: 0,
     frames: 0,
     state: STATE.MENU,
+    diedAt: 0,
 };
+
+const DEATH_INPUT_COOLDOWN = 600;
 
 const ui = {
     overlay: document.getElementById('overlay'),
@@ -149,7 +152,10 @@ function loadImage(src) {
 }
 
 function loadJSON(src) {
-    return fetch(src).then(r => r.json());
+    return fetch(src).then(r => {
+        if (!r.ok) throw new Error(`Failed to load ${src} (${r.status})`);
+        return r.json();
+    });
 }
 
 async function loadFont(family, src) {
@@ -207,6 +213,7 @@ function setState(next) {
         showOverlay('Paused', '', 'Resume');
         ui.pause.textContent = 'Resume';
     } else if (next === STATE.GAMEOVER) {
+        game.diedAt = performance.now();
         showOverlay('Game Over', `Score: ${game.score}`, 'Play Again');
         ui.pause.disabled = true;
         ui.pause.textContent = 'Pause';
@@ -235,7 +242,9 @@ function startPlaying() {
 function flap() {
     if (game.state === STATE.MENU) startPlaying();
     else if (game.state === STATE.PLAYING) game.bird.up();
+    else if (game.state === STATE.PAUSED) setState(STATE.PLAYING);
     else if (game.state === STATE.GAMEOVER) {
+        if (performance.now() - game.diedAt < DEATH_INPUT_COOLDOWN) return;
         resetGame();
         setState(STATE.MENU);
     }
@@ -356,6 +365,7 @@ function bindInput() {
     window.addEventListener('keydown', e => {
         if (e.code === 'Space') {
             e.preventDefault();
+            if (e.repeat) return;
             flap();
         } else if (e.code === 'KeyP') {
             e.preventDefault();
@@ -376,14 +386,19 @@ function bindInput() {
     ui.action.addEventListener('click', () => {
         if (game.state === STATE.MENU) startPlaying();
         else if (game.state === STATE.PAUSED) setState(STATE.PLAYING);
-        else if (game.state === STATE.GAMEOVER) {
-            resetGame();
-            startPlaying();
-        }
+        else if (game.state === STATE.GAMEOVER) startPlaying();
     });
 
     ui.pause.addEventListener('click', togglePause);
     ui.restart.addEventListener('click', restart);
+
+    const autoPause = () => {
+        if (game.state === STATE.PLAYING) setState(STATE.PAUSED);
+    };
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) autoPause();
+    });
+    window.addEventListener('blur', autoPause);
 }
 
 preload().then(() => {
