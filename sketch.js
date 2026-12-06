@@ -1,4 +1,4 @@
-console.log('[flappy] build 2026-12-06 v8');
+console.log('[flappy] build 2026-12-06 v8.1');
 
 // Gameplay values follow the original game's mechanics. Units are pixels at
 // the 2x art scale on a 288x512 playfield, and simulation steps (60 per second).

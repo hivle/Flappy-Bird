@@ -1,3 +1,25 @@
+@font-face {
+    font-family: 'Pixel';
+    src: url('fonts/04b_19/04B_19__.TTF') format('truetype');
+    font-display: block;
+}
+
+:root {
+    --ink: #2e2533;           /* outlines */
+    --panel: #1f2f45;
+    --panel-line: #3a5682;
+    --label: #9fb3cf;
+    --yellow: #ffcc00;
+    --yellow-light: #ffe680;
+    --yellow-dark: #d9a300;
+    /* A 12x12 pixel circle, for medals */
+    --pixel-circle: polygon(33.33% 0, 66.67% 0, 66.67% 8.33%, 83.33% 8.33%, 83.33% 16.67%, 91.67% 16.67%,
+        91.67% 33.33%, 100% 33.33%, 100% 66.67%, 91.67% 66.67%, 91.67% 83.33%, 83.33% 83.33%,
+        83.33% 91.67%, 66.67% 91.67%, 66.67% 100%, 33.33% 100%, 33.33% 91.67%, 16.67% 91.67%,
+        16.67% 83.33%, 8.33% 83.33%, 8.33% 66.67%, 0 66.67%, 0 33.33%, 8.33% 33.33%,
+        8.33% 16.67%, 16.67% 16.67%, 16.67% 8.33%, 33.33% 8.33%);
+}
+
 html, body {
     height: 100%;
 }
@@ -8,7 +30,7 @@ body {
     justify-content: center;
     align-items: center;
     background-color: aquamarine;
-    font-family: sans-serif;
+    font-family: 'Pixel', sans-serif;
     user-select: none;
     -webkit-user-select: none;
     overflow: hidden;
@@ -35,34 +57,89 @@ body {
     touch-action: manipulation;
 }
 
+/* ---------- Pixel-style buttons: notched 3px outline, bevel, press-down ---------- */
+
+#overlay button,
+#controls button {
+    font-family: 'Pixel', sans-serif;
+    font-weight: normal;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--ink);
+    cursor: pointer;
+    border: 0;
+    border-radius: 0;
+    background: var(--yellow);
+}
+
+#overlay button {
+    margin: 3px;
+    padding: 10px 16px 8px;
+    font-size: 16px;
+    box-shadow:
+        inset 0 3px var(--yellow-light), inset 0 -3px var(--yellow-dark),
+        0 -3px var(--ink), 0 3px var(--ink), -3px 0 var(--ink), 3px 0 var(--ink),
+        0 7px rgba(0, 0, 0, 0.35);
+}
+
+#overlay button.secondary {
+    background: #fff;
+    box-shadow:
+        inset 0 3px #fff, inset 0 -3px #c5ced0,
+        0 -3px var(--ink), 0 3px var(--ink), -3px 0 var(--ink), 3px 0 var(--ink),
+        0 7px rgba(0, 0, 0, 0.35);
+}
+
+#overlay button:not(:disabled):hover,
+#controls button:not(:disabled):hover {
+    filter: brightness(1.07);
+}
+
+#overlay button:not(:disabled):active {
+    transform: translateY(3px);
+    box-shadow:
+        inset 0 3px var(--yellow-dark),
+        0 -3px var(--ink), 0 3px var(--ink), -3px 0 var(--ink), 3px 0 var(--ink);
+}
+
+#overlay button.secondary:not(:disabled):active {
+    box-shadow:
+        inset 0 3px #c5ced0,
+        0 -3px var(--ink), 0 3px var(--ink), -3px 0 var(--ink), 3px 0 var(--ink);
+}
+
+#overlay button:disabled,
+#controls button:disabled {
+    filter: grayscale(0.7);
+    opacity: 0.55;
+    cursor: default;
+}
+
 #controls {
     position: absolute;
-    top: 8px;
-    right: 8px;
+    top: 10px;
+    right: 10px;
     display: flex;
-    gap: 6px;
+    gap: 8px;
     z-index: 4;
 }
 
 #controls button {
-    padding: 5px 10px;
-    font-size: 13px;
-    font-weight: bold;
-    cursor: pointer;
-    border: none;
-    border-radius: 4px;
-    background: rgba(255, 255, 255, 0.9);
-    color: #333;
-}
-
-#controls button:disabled {
-    opacity: 0.5;
-    cursor: default;
-}
-
-#controls button:not(:disabled):hover {
+    padding: 5px 7px 4px;
+    font-size: 10px;
     background: #fff;
+    box-shadow:
+        inset 0 -2px #c5ced0,
+        0 -2px var(--ink), 0 2px var(--ink), -2px 0 var(--ink), 2px 0 var(--ink),
+        0 4px rgba(0, 0, 0, 0.3);
 }
+
+#controls button:not(:disabled):active {
+    transform: translateY(2px);
+    box-shadow: 0 -2px var(--ink), 0 2px var(--ink), -2px 0 var(--ink), 2px 0 var(--ink);
+}
+
+/* ---------- Overlay screens ---------- */
 
 #overlay {
     position: absolute;
@@ -71,10 +148,10 @@ body {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    background: rgba(0, 0, 0, 0.45);
+    background: rgba(0, 0, 0, 0.4);
     color: #fff;
     text-align: center;
-    gap: 14px;
+    gap: 16px;
     z-index: 3;
 }
 
@@ -92,18 +169,41 @@ body {
     z-index: 5;
 }
 
+/* Titles: yellow pixel lettering with a 3px outline and a drop shadow */
+#overlay h1 {
+    margin: 0;
+    font-size: 34px;
+    font-weight: normal;
+    line-height: 1.1;
+    letter-spacing: 2px;
+    color: var(--yellow);
+    text-transform: uppercase;
+    text-shadow:
+        -3px -3px 0 var(--ink), 0 -3px 0 var(--ink), 3px -3px 0 var(--ink),
+        -3px 0 0 var(--ink), 3px 0 0 var(--ink),
+        -3px 3px 0 var(--ink), 0 3px 0 var(--ink), 3px 3px 0 var(--ink),
+        0 6px 0 var(--ink);
+}
+
+#overlay p {
+    margin: 0;
+    font-size: 11px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    text-shadow:
+        -2px -2px 0 var(--ink), 0 -2px 0 var(--ink), 2px -2px 0 var(--ink),
+        -2px 0 0 var(--ink), 2px 0 0 var(--ink),
+        -2px 2px 0 var(--ink), 0 2px 0 var(--ink), 2px 2px 0 var(--ink);
+}
+
 /* Get Ready: a hint over the live playfield; taps go through to the canvas */
 #overlay.hint {
     background: transparent;
     justify-content: flex-start;
     padding-top: 130px;
-    gap: 8px;
+    gap: 12px;
     pointer-events: none;
     animation: hint-in 0.5s ease-out;
-}
-
-#overlay.hint p {
-    text-shadow: 2px 2px 0 #000;
 }
 
 @keyframes hint-in {
@@ -111,112 +211,80 @@ body {
     to { opacity: 1; }
 }
 
-#overlay h1 {
-    margin: 0;
-    font-size: 36px;
-    text-shadow: 3px 3px 0 #000;
-}
-
-#overlay p {
-    margin: 0;
-    font-size: 16px;
+/* Top Scores: anchor to the top so the list and Back stay above the ground */
+#overlay.top {
+    justify-content: flex-start;
+    padding-top: 44px;
 }
 
 .buttons {
     display: flex;
-    gap: 10px;
+    gap: 12px;
 }
 
-#overlay button {
-    padding: 10px 20px;
-    font-size: 18px;
-    font-weight: bold;
-    cursor: pointer;
-    border: none;
-    border-radius: 8px;
-    background: #ffcc00;
-    color: #333;
-    box-shadow: 0 4px 0 #b38f00;
-}
+/* ---------- Pixel panels: score card and top scores ---------- */
 
-#overlay button.secondary {
-    background: #fff;
-    box-shadow: 0 4px 0 #9aa5a8;
-}
-
-#overlay button:disabled {
-    opacity: 0.5;
-    cursor: default;
-}
-
-#overlay button:not(:disabled):hover {
-    filter: brightness(1.08);
-}
-
-#overlay button:not(:disabled):active {
-    transform: translateY(2px);
-    box-shadow: 0 2px 0 #b38f00;
-}
-
-/* Score card on the game-over screen, and the top-scores list */
 .card {
     box-sizing: border-box;
-    width: 236px;
+    width: 232px;
+    margin: 3px;
     padding: 14px 16px;
-    border: 2px solid rgba(255, 255, 255, 0.7);
-    border-radius: 12px;
-    background: rgba(0, 0, 0, 0.35);
+    background: var(--panel);
+    box-shadow:
+        inset 0 0 0 3px var(--panel-line),
+        0 -3px var(--ink), 0 3px var(--ink), -3px 0 var(--ink), 3px 0 var(--ink),
+        0 8px rgba(0, 0, 0, 0.35);
 }
 
 #scoreCard {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: 14px;
 }
 
 .medal-slot {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
     width: 64px;
 }
 
 .medal {
-    width: 52px;
-    height: 52px;
-    border-radius: 50%;
-    border: 2px dashed rgba(255, 255, 255, 0.5);
-    box-sizing: border-box;
+    position: relative;
+    width: 48px;
+    height: 48px;
+    clip-path: var(--pixel-circle);
+    background: var(--ink);
+}
+
+.medal::after {
+    content: "";
+    position: absolute;
+    inset: 4px;
+    clip-path: var(--pixel-circle);
+    background: #2a3f5e;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 28px;
-    line-height: 1;
-}
-
-.medal[data-tier] {
-    border: 3px solid rgba(0, 0, 0, 0.25);
+    font-family: sans-serif;
+    font-size: 20px;
     color: rgba(255, 255, 255, 0.9);
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+    text-shadow: 0 1px 0 rgba(0, 0, 0, 0.4);
 }
 
-.medal[data-tier]::before {
-    content: "\2605";
-}
-
-.medal[data-tier="bronze"] { background: radial-gradient(circle at 35% 30%, #f0b27a, #a8642b); }
-.medal[data-tier="silver"] { background: radial-gradient(circle at 35% 30%, #f4f6f7, #8f9a9e); }
-.medal[data-tier="gold"] { background: radial-gradient(circle at 35% 30%, #fff1a8, #d4a017); }
-.medal[data-tier="platinum"] { background: radial-gradient(circle at 35% 30%, #ffffff, #9fd8e6); }
+.medal[data-tier]::after { content: "\2605"; }
+.medal[data-tier="bronze"]::after { background: linear-gradient(#f0b27a 0 50%, #c27a3c 50%); }
+.medal[data-tier="silver"]::after { background: linear-gradient(#f4f6f7 0 50%, #aab4b8 50%); }
+.medal[data-tier="gold"]::after { background: linear-gradient(#fff1a8 0 50%, #e2b31f 50%); }
+.medal[data-tier="platinum"]::after { background: linear-gradient(#ffffff 0 50%, #a9e2ef 50%); }
 
 .medal-name {
-    font-size: 11px;
-    font-weight: bold;
+    font-size: 9px;
+    letter-spacing: 1px;
     text-transform: uppercase;
-    letter-spacing: 0.05em;
-    opacity: 0.85;
+    color: var(--label);
 }
 
 .stats {
@@ -224,33 +292,45 @@ body {
     margin: 0;
     display: grid;
     grid-template-columns: auto 1fr;
-    align-items: baseline;
-    row-gap: 6px;
+    align-items: center;
+    row-gap: 8px;
     text-align: left;
 }
 
 .stats dt {
-    font-size: 14px;
-    opacity: 0.85;
+    font-size: 11px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--label);
 }
 
 .stats dd {
     margin: 0;
     text-align: right;
-    font-size: 28px;
-    font-weight: bold;
-    text-shadow: 2px 2px 0 #000;
+    font-size: 26px;
+    line-height: 1;
+    color: #fff;
+    text-shadow:
+        -2px -2px 0 var(--ink), 0 -2px 0 var(--ink), 2px -2px 0 var(--ink),
+        -2px 0 0 var(--ink), 2px 0 0 var(--ink),
+        -2px 2px 0 var(--ink), 0 2px 0 var(--ink), 2px 2px 0 var(--ink);
 }
 
 .badge {
     position: absolute;
-    top: -11px;
-    right: 12px;
-    padding: 2px 8px;
-    border-radius: 999px;
+    top: -12px;
+    right: 10px;
+    padding: 4px 6px 3px;
+    font-size: 9px;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: #fff;
     background: #e8483a;
-    font-size: 12px;
-    font-weight: bold;
+    box-shadow: 0 -2px var(--ink), 0 2px var(--ink), -2px 0 var(--ink), 2px 0 var(--ink);
+}
+
+#leaderboard {
+    padding: 10px 14px;
 }
 
 #leaderboard ol {
@@ -260,48 +340,51 @@ body {
     counter-reset: rank;
 }
 
-/* Top Scores: anchor to the top so the list and Back stay above the ground */
-#overlay.top {
-    justify-content: flex-start;
-    padding-top: 48px;
-}
-
-#leaderboard {
-    padding: 8px 14px;
-}
-
 #leaderboard li {
     counter-increment: rank;
     display: flex;
     align-items: baseline;
-    gap: 8px;
-    padding: 1px 0;
-    font-size: 14px;
+    gap: 10px;
+    padding: 3px 4px 2px;
+    font-size: 13px;
 }
 
 #leaderboard li + li {
-    border-top: 1px solid rgba(255, 255, 255, 0.15);
+    border-top: 2px solid rgba(255, 255, 255, 0.08);
 }
 
 #leaderboard li::before {
-    content: counter(rank) ".";
-    width: 24px;
+    content: counter(rank);
+    width: 22px;
     text-align: right;
-    opacity: 0.7;
+    color: var(--label);
 }
 
+#leaderboard li:nth-child(1)::before { color: #ffd84a; }
+#leaderboard li:nth-child(2)::before { color: #dfe6e9; }
+#leaderboard li:nth-child(3)::before { color: #e39a5c; }
+
 #leaderboard .score {
-    font-weight: bold;
-    min-width: 32px;
+    min-width: 34px;
     text-align: right;
+    color: #fff;
 }
 
 #leaderboard .date {
     margin-left: auto;
-    font-size: 12px;
-    opacity: 0.7;
+    font-size: 10px;
+    text-transform: uppercase;
+    color: var(--label);
 }
 
 #leaderboard li.latest {
-    color: #ffcc00;
+    background: rgba(255, 204, 0, 0.16);
+}
+
+#leaderboard li.latest .score {
+    color: var(--yellow);
+}
+
+#noScores {
+    padding: 12px 0;
 }
