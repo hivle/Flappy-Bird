@@ -1,137 +1,180 @@
-console.log('[flappy] build 2026-11-27 v6');
+console.log('[flappy] build 2026-12-06 v7');
 
-class Sprite {
-    constructor(frames, x, y, speed) {
-        this.x = x;
-        this.y = y;
-        this.frames = frames;
-        this.len = frames.length;
-        this.speed = speed;
+// Gameplay values follow the original game's mechanics. Units are pixels at
+// the 2x art scale on a 288x512 playfield, and simulation steps (60 per second).
+const CONFIG = {
+    width: 288,
+    height: 512,
+    groundY: 400,            // top edge of the ground strip
+    groundFill: '#ded895',   // colour below the ground image (it is 100 px, the strip is 112)
+    scrollSpeed: 2,          // ground and pipes, px per step
+    bird: {
+        x: 80,               // hitbox left edge
+        startY: 246,         // hitbox top edge
+        size: 20,            // square hitbox centred on the sprite; ignores rotation
+        gravity: 0.3,
+        flapVelocity: -5,    // a flap sets the vertical velocity, it does not add to it
+        maxFallSpeed: 8,
+        flapSpin: -10,       // angular velocity set by a flap, deg per step
+        spinAccel: 0.4,      // deg per step^2
+        minAngle: -20,
+        maxAngle: 90,
+        bobStep: 8,          // hover: degrees of the sine wave per step
+        bobAmplitude: 4,     // hover: px
+    },
+    wings: {
+        frames: [0, 1, 2, 1, 0, 1, 2, 1, 0, 1, 2, 1],
+        restFrame: 1,        // shown once a flap's wingbeats have finished
+        tick: 15,            // added to the frame timer every step
+        flapFrameTime: 33,   // after a tap: 3 steps per frame, plays once (3 wingbeats)
+        hoverFrameTime: 100, // while hovering: 7 steps per frame, loops
+    },
+    pipe: {
+        width: 52,
+        height: 320,
+        gap: 96,
+        spacing: 105,        // clear space between consecutive pipes
+        minLowerTop: 180,    // lower pipe's top edge: uniform integer in [180, 360)
+        maxLowerTop: 360,
+        startLowerTop: 274,
+    },
+    timing: {
+        readyInputDelay: 30,    // steps on Get Ready before a tap is accepted
+        gameOverDelay: 34,      // steps from a crash to the game-over screen
+        restartDelay: 124,      // steps from a crash until restart is allowed...
+        restartDelayScored: 154, // ...or this many when the score is above 0
+        flashSteps: 60,         // white crash flash, fades out with an ease-out curve
+    },
+};
+
+const f32 = Math.fround; // the original does its physics in 32-bit floats
+
+const STATE = { MENU: 'menu', READY: 'ready', PLAYING: 'playing', PAUSED: 'paused', GAMEOVER: 'gameover' };
+
+class WingAnimation {
+    constructor() {
+        this.play(false);
+    }
+
+    play(flapping) {
+        this.loop = !flapping;
+        this.frameTime = flapping ? CONFIG.wings.flapFrameTime : CONFIG.wings.hoverFrameTime;
+        this.timer = 0;
         this.index = 0;
+        this.done = false;
     }
 
-    show(ctx) {
-        const f = this.frames[Math.floor(this.index) % this.len];
-        ctx.drawImage(
-            f.img, f.sx, f.sy, f.sw, f.sh,
-            this.x - f.sw / 2, this.y - f.sh / 2, f.sw, f.sh
-        );
+    update() {
+        if (this.done) return;
+        this.timer += CONFIG.wings.tick;
+        if (this.timer < this.frameTime) return;
+        this.timer = 0;
+        this.index++;
+        if (this.index >= CONFIG.wings.frames.length) {
+            this.index = 0;
+            if (!this.loop) this.done = true;
+        }
     }
 
-    animate() {
-        this.index += this.speed;
-    }
-
-    move(x, y) {
-        this.x = x;
-        this.y = y;
+    get frame() {
+        return this.done ? CONFIG.wings.restFrame : CONFIG.wings.frames[this.index];
     }
 }
 
 class Bird {
     constructor(game) {
         this.game = game;
-        this.y = game.height / 2 - 30;
-        this.x = 100;
-        this.gravity = 0.5;
+        this.wings = new WingAnimation();
+        this.reset();
+    }
+
+    reset() {
+        const c = CONFIG.bird;
+        this.x = c.x;
+        this.y = c.startY;
         this.velocity = 0;
-        this.turn = 0;
-        this.turnup = false;
-        this.sprite = new Sprite(game.birdFrames, 0, 0, 0.25);
+        this.gravity = 0;
+        this.angle = 0;
+        this.spin = 0;
+        this.spinAccel = f32(c.spinAccel);
         this.dead = false;
-        this.start = true;
+        this.hovering = true;
+        this.bobAngle = 0;
+        this.bobOffset = 0;
+        this.wings.play(false);
+    }
+
+    get centerX() {
+        return this.x + CONFIG.bird.size / 2;
+    }
+
+    get centerY() {
+        return this.y + CONFIG.bird.size / 2;
+    }
+
+    flap() {
+        const c = CONFIG.bird;
+        this.hovering = false;
+        if (this.y < 0 || this.dead) return; // no flapping once above the top edge
+        this.wings.play(true);
+        this.velocity = f32(c.flapVelocity);
+        this.gravity = f32(c.gravity);
+        this.spin = f32(c.flapSpin);
+        this.spinAccel = f32(c.spinAccel);
+    }
+
+    update() {
+        const c = CONFIG.bird;
+        this.wings.update();
+        if (this.hovering) {
+            this.bobAngle += c.bobStep;
+            if (this.bobAngle === 360) this.bobAngle = 0;
+            this.bobOffset = f32(Math.sin(this.bobAngle * Math.PI / 180) * c.bobAmplitude);
+            return;
+        }
+        this.bobOffset = 0;
+        this.velocity = f32(this.velocity + this.gravity);
+        if (this.velocity > c.maxFallSpeed) this.velocity = c.maxFallSpeed;
+        this.y = Math.trunc(f32(this.y + this.velocity));
+        const floor = CONFIG.groundY - c.size;
+        if (this.y > floor) {
+            this.y = floor;
+            this.gravity = 0;
+            this.velocity = 0;
+        }
+        this.angle = f32(this.angle + this.spin);
+        this.spin = f32(this.spin + this.spinAccel);
+        this.angle = Math.max(c.minAngle, Math.min(c.maxAngle, this.angle));
     }
 
     show(ctx) {
+        const f = this.game.birdFrames[this.wings.frame];
         ctx.save();
-        ctx.translate(this.x, this.y);
-        if (!this.start) ctx.rotate(this.turn);
-        this.sprite.show(ctx);
+        ctx.translate(this.centerX, this.centerY + Math.trunc(this.bobOffset));
+        ctx.rotate(Math.trunc(this.angle) * Math.PI / 180);
+        ctx.drawImage(f.img, f.sx, f.sy, f.sw, f.sh, -f.sw / 2, -f.sh / 2, f.sw, f.sh);
         ctx.restore();
-    }
-
-    up() {
-        if (!this.dead) {
-            this.velocity = -8;
-            this.turnup = true;
-        }
-    }
-
-    update() {
-        if (!this.dead) this.sprite.animate();
-        if (this.start) return;
-        this.velocity += this.gravity;
-        const maxY = this.game.height - 113;
-        this.y = Math.max(-100, Math.min(maxY, this.y + this.velocity));
-        if (this.y === maxY) this.dead = true;
-        if (this.turnup) {
-            this.turn -= Math.PI / 180 * 8;
-            if (this.turn < -Math.PI / 180 * 40) this.turnup = false;
-        } else {
-            this.turn += this.dead ? Math.PI / 40 : Math.PI / 100;
-            if (this.turn > Math.PI / 2) this.turn = Math.PI / 2;
-        }
-    }
-}
-
-class Pipe {
-    constructor(game) {
-        this.game = game;
-        this.top = 30 + Math.random() * (game.height - 330);
-        this.bottom = game.height - this.top - 150;
-        this.x = game.width;
-        this.w = game.tube1.width;
-        this.speed = 2;
-        this.passed = false;
-    }
-
-    hits(bird) {
-        if (bird.y < this.top + 13 || bird.y > this.game.height - this.bottom - 13) {
-            if (bird.x > this.x - 13 && bird.x < this.x + this.w) return true;
-        }
-        return false;
-    }
-
-    pass(bird) {
-        if (!this.passed && bird.x >= this.x + this.w) {
-            this.passed = true;
-            return true;
-        }
-        return false;
-    }
-
-    show(ctx) {
-        ctx.drawImage(this.game.tube1, this.x, this.top - 320);
-        ctx.drawImage(this.game.tube2, this.x, this.game.height - this.bottom);
-    }
-
-    update() {
-        this.x -= this.speed;
-    }
-
-    offscreen() {
-        return this.x < -this.w;
     }
 }
 
 const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
 
-const STATE = { MENU: 'menu', PLAYING: 'playing', PAUSED: 'paused', GAMEOVER: 'gameover' };
-
 const game = {
-    width: canvas.width,
-    height: canvas.height,
+    width: CONFIG.width,
+    height: CONFIG.height,
     bird: null,
     pipes: [],
+    pipesHidden: 1,
     score: 0,
-    groundMovement: 0,
-    frames: 0,
+    best: loadBest(),
+    speed: 0,
+    groundOffset: 0,
     state: STATE.MENU,
-    diedAt: 0,
+    stateSteps: 0,
+    flashStep: -1,
+    canRestart: false,
 };
-
-const DEATH_INPUT_COOLDOWN = 600;
 
 const ui = {
     overlay: document.getElementById('overlay'),
@@ -141,6 +184,22 @@ const ui = {
     pause: document.getElementById('pauseBtn'),
     restart: document.getElementById('restartBtn'),
 };
+
+function loadBest() {
+    try {
+        return parseInt(localStorage.getItem('flappy.best'), 10) || 0;
+    } catch (e) {
+        return 0;
+    }
+}
+
+function saveBest(value) {
+    try {
+        localStorage.setItem('flappy.best', String(value));
+    } catch (e) {
+        // storage unavailable (private mode, blocked): keep the best score for this session only
+    }
+}
 
 function loadImage(src) {
     return new Promise((resolve, reject) => {
@@ -191,40 +250,56 @@ async function preload() {
     }));
 }
 
+function randomLowerTop() {
+    const p = CONFIG.pipe;
+    return p.minLowerTop + Math.floor(Math.random() * (p.maxLowerTop - p.minLowerTop));
+}
+
+// Three pipe slots, laid out like the original. They start hidden: the first
+// visible pipe appears after the first recycle, about 4 s after the first tap.
+function resetPipes() {
+    const p = CONFIG.pipe;
+    const pitch = p.spacing + p.width;
+    const x0 = p.spacing - (p.width >> 1);
+    game.pipes = [0, 1, 2].map(i => ({ x: x0 + i * pitch, lowerTop: p.startLowerTop }));
+    game.pipesHidden = 1;
+}
+
 function resetGame() {
-    game.bird = new Bird(game);
-    game.pipes = [];
+    if (!game.bird) game.bird = new Bird(game);
+    game.bird.reset();
+    resetPipes();
     game.score = 0;
-    game.frames = 0;
-    game.groundMovement = 0;
+    game.speed = CONFIG.scrollSpeed;
+    game.groundOffset = 0;
+    game.flashStep = -1;
+    game.canRestart = false;
 }
 
 function setState(next) {
     game.state = next;
+    game.stateSteps = 0;
+    ui.pause.disabled = !(next === STATE.PLAYING || next === STATE.PAUSED);
+    ui.pause.textContent = next === STATE.PAUSED ? 'Resume' : 'Pause';
     if (next === STATE.MENU) {
         showOverlay('Flappy Bird', 'Space / click / tap to flap', 'Play');
-        ui.pause.disabled = true;
-        ui.pause.textContent = 'Pause';
-    } else if (next === STATE.PLAYING) {
-        hideOverlay();
-        ui.pause.disabled = false;
-        ui.pause.textContent = 'Pause';
+    } else if (next === STATE.READY) {
+        showOverlay('Get Ready', 'Tap, click or press Space', null, { hint: true });
     } else if (next === STATE.PAUSED) {
         showOverlay('Paused', '', 'Resume');
-        ui.pause.textContent = 'Resume';
-    } else if (next === STATE.GAMEOVER) {
-        game.diedAt = performance.now();
-        showOverlay('Game Over', `Score: ${game.score}`, 'Play Again');
-        ui.pause.disabled = true;
-        ui.pause.textContent = 'Pause';
+    } else {
+        hideOverlay(); // PLAYING, and GAMEOVER until its screen appears
     }
 }
 
-function showOverlay(title, subtitle, action) {
+function showOverlay(title, subtitle, action, { hint = false, actionDisabled = false } = {}) {
     ui.title.textContent = title;
     ui.subtitle.textContent = subtitle;
     ui.subtitle.style.display = subtitle ? '' : 'none';
-    ui.action.textContent = action;
+    ui.action.textContent = action || '';
+    ui.action.style.display = action ? '' : 'none';
+    ui.action.disabled = actionDisabled;
+    ui.overlay.classList.toggle('hint', hint);
     ui.overlay.classList.remove('hidden');
 }
 
@@ -232,21 +307,38 @@ function hideOverlay() {
     ui.overlay.classList.add('hidden');
 }
 
-function startPlaying() {
-    if (game.state === STATE.GAMEOVER) resetGame();
-    game.bird.start = false;
-    game.bird.up();
-    setState(STATE.PLAYING);
+function showGameOverScreen() {
+    showOverlay('Game Over', `Score ${game.score} · Best ${game.best}`, 'Play Again', { actionDisabled: !game.canRestart });
 }
 
-function flap() {
-    if (game.state === STATE.MENU) startPlaying();
-    else if (game.state === STATE.PLAYING) game.bird.up();
-    else if (game.state === STATE.PAUSED) setState(STATE.PLAYING);
-    else if (game.state === STATE.GAMEOVER) {
-        if (performance.now() - game.diedAt < DEATH_INPUT_COOLDOWN) return;
-        resetGame();
-        setState(STATE.MENU);
+function goReady() {
+    resetGame();
+    setState(STATE.READY);
+}
+
+function startPlaying() {
+    setState(STATE.PLAYING);
+    game.bird.flap();
+}
+
+// Space, click or tap on the playfield.
+function press() {
+    switch (game.state) {
+        case STATE.MENU:
+            goReady();
+            break;
+        case STATE.READY:
+            if (game.stateSteps >= CONFIG.timing.readyInputDelay) startPlaying();
+            break;
+        case STATE.PLAYING:
+            game.bird.flap();
+            break;
+        case STATE.PAUSED:
+            setState(STATE.PLAYING);
+            break;
+        case STATE.GAMEOVER:
+            if (game.canRestart) goReady();
+            break;
     }
 }
 
@@ -255,96 +347,155 @@ function togglePause() {
     else if (game.state === STATE.PAUSED) setState(STATE.PLAYING);
 }
 
-function restart() {
-    resetGame();
-    setState(STATE.MENU);
-}
-
 const SIM_STEP = 1000 / 60;
 let lastTime = 0;
 let accumulator = 0;
 
-function updatePipes() {
-    const active = game.state === STATE.PLAYING;
-    for (let i = game.pipes.length - 1; i >= 0; i--) {
-        const pipe = game.pipes[i];
-        if (active) {
-            if (pipe.hits(game.bird)) {
-                game.bird.dead = true;
-                setState(STATE.GAMEOVER);
-            } else if (pipe.pass(game.bird)) {
-                game.score++;
-            }
-            pipe.update();
-        }
-        if (pipe.offscreen()) game.pipes.splice(i, 1);
-    }
-}
-
 function updateGround() {
-    if (game.state !== STATE.PLAYING) return;
-    game.groundMovement -= 2;
-    if (game.groundMovement <= -game.width) game.groundMovement = 0;
+    game.groundOffset -= game.speed;
+    if (game.groundOffset <= -game.ground.width) game.groundOffset += game.ground.width;
 }
 
-function updateBird() {
-    if (game.state === STATE.PAUSED) return;
-    game.bird.update();
-    if (game.bird.dead && game.state !== STATE.GAMEOVER) {
-        setState(STATE.GAMEOVER);
+function updatePipes() {
+    if (game.bird.hovering) return;
+    const p = CONFIG.pipe;
+    const pipes = game.pipes;
+    for (const pipe of pipes) pipe.x -= game.speed;
+    // A point counts when the first pipe's leading edge reaches the bird's hitbox edge.
+    if (game.speed > 0 && game.pipesHidden <= 0 && (pipes[0].x === game.bird.x || pipes[0].x === game.bird.x - 1)) {
+        game.score++;
+    }
+    if (pipes[0].x < -p.width) {
+        pipes[0].x = pipes[1].x;
+        pipes[0].lowerTop = pipes[1].lowerTop;
+        pipes[1].x = pipes[2].x;
+        pipes[1].lowerTop = pipes[2].lowerTop;
+        pipes[2].x = pipes[1].x + p.spacing + p.width;
+        pipes[2].lowerTop = randomLowerTop();
+        if (game.pipesHidden > 0) {
+            game.pipesHidden--;
+            if (game.pipesHidden === 0) {
+                pipes[1].x = -p.width;
+                pipes[0].x = -p.width;
+            }
+        }
     }
 }
 
-function maybeSpawnPipe() {
+// Inclusive edges: touching counts as a hit.
+function overlaps(ax, ay, aw, ah, bx, by, bw, bh) {
+    return ax + aw >= bx && ax <= bx + bw && ay + ah >= by && ay <= by + bh;
+}
+
+function checkCollisions() {
     if (game.state !== STATE.PLAYING) return;
-    game.frames++;
-    if (game.frames % 120 === 0) game.pipes.push(new Pipe(game));
+    const b = game.bird;
+    const s = CONFIG.bird.size;
+    const p = CONFIG.pipe;
+    if (b.y >= CONFIG.groundY - s) {
+        crash();
+        return;
+    }
+    if (game.pipesHidden > 0) return;
+    for (const pipe of [game.pipes[0], game.pipes[1]]) {
+        const upperY = pipe.lowerTop - p.gap - p.height;
+        if (overlaps(b.x, b.y, s, s, pipe.x, upperY, p.width, p.height) ||
+            overlaps(b.x, b.y, s, s, pipe.x, pipe.lowerTop, p.width, p.height)) {
+            crash();
+            return;
+        }
+    }
+}
+
+function crash() {
+    game.speed = 0;
+    game.bird.dead = true;
+    game.flashStep = 0;
+    game.canRestart = false;
+    if (game.score > game.best) {
+        game.best = game.score;
+        saveBest(game.best);
+    }
+    setState(STATE.GAMEOVER);
+}
+
+function updateFlash() {
+    if (game.flashStep >= 0 && game.flashStep < CONFIG.timing.flashSteps) game.flashStep++;
+}
+
+function updateGameOver() {
+    const t = CONFIG.timing;
+    if (game.stateSteps === t.gameOverDelay) showGameOverScreen();
+    const restartAt = game.score > 0 ? t.restartDelayScored : t.restartDelay;
+    if (!game.canRestart && game.stateSteps >= restartAt) {
+        game.canRestart = true;
+        ui.action.disabled = false;
+    }
 }
 
 function step() {
-    updatePipes();
+    if (game.state === STATE.PAUSED) return;
+    game.stateSteps++;
     updateGround();
-    updateBird();
-    maybeSpawnPipe();
+    updatePipes();
+    game.bird.update();
+    checkCollisions();
+    updateFlash();
+    if (game.state === STATE.GAMEOVER) updateGameOver();
 }
 
 function drawBackground() {
-    ctx.drawImage(game.bg, 0, 0);
+    ctx.drawImage(game.bg, 0, CONFIG.groundY - game.bg.height);
 }
 
 function drawPipes() {
-    for (let i = 0; i < game.pipes.length; i++) {
-        game.pipes[i].show(ctx);
+    if (game.pipesHidden > 0) return;
+    const p = CONFIG.pipe;
+    for (const pipe of game.pipes) {
+        if (pipe.x >= CONFIG.width) continue;
+        ctx.drawImage(game.tube1, pipe.x, pipe.lowerTop - p.gap - p.height);
+        ctx.drawImage(game.tube2, pipe.x, pipe.lowerTop);
     }
 }
 
 function drawGround() {
-    ctx.drawImage(game.ground, game.groundMovement + game.width, 500);
-    ctx.drawImage(game.ground, game.groundMovement, 500);
+    const y = CONFIG.groundY;
+    ctx.fillStyle = CONFIG.groundFill;
+    ctx.fillRect(0, y, CONFIG.width, CONFIG.height - y);
+    for (let x = game.groundOffset; x < CONFIG.width; x += game.ground.width) {
+        ctx.drawImage(game.ground, x, y);
+    }
 }
 
 function drawScore() {
+    if (game.state === STATE.MENU) return;
     ctx.font = '40px "flappy", sans-serif';
     ctx.textBaseline = 'alphabetic';
     const text = game.score.toString();
     const width = ctx.measureText(text).width;
-    const x = (game.width - width) / 2;
+    const x = (CONFIG.width - width) / 2;
     ctx.fillStyle = 'black';
     ctx.fillText(text, x + 3, 103);
     ctx.fillStyle = 'white';
     ctx.fillText(text, x, 100);
 }
 
-function drawBird() {
-    game.bird.show(ctx);
+function drawFlash() {
+    const n = CONFIG.timing.flashSteps;
+    if (game.flashStep < 0 || game.flashStep >= n) return;
+    const t = Math.floor(game.flashStep * 100 / n + 1e-6) / 100;
+    const eased = Math.pow(t - 1, 5) + 1;
+    ctx.fillStyle = `rgba(255, 255, 255, ${1 - eased})`;
+    ctx.fillRect(0, 0, CONFIG.width, CONFIG.height);
 }
 
 function render() {
     drawBackground();
     drawPipes();
     drawScore();
+    if (game.state !== STATE.MENU) game.bird.show(ctx); // keeps the title text clear
     drawGround();
-    drawBird();
+    drawFlash();
 }
 
 function loop(now) {
@@ -366,7 +517,7 @@ function bindInput() {
         if (e.code === 'Space') {
             e.preventDefault();
             if (e.repeat) return;
-            flap();
+            press();
         } else if (e.code === 'KeyP') {
             e.preventDefault();
             togglePause();
@@ -375,22 +526,22 @@ function bindInput() {
 
     canvas.addEventListener('mousedown', e => {
         e.preventDefault();
-        flap();
+        press();
     });
 
     canvas.addEventListener('touchstart', e => {
         e.preventDefault();
-        flap();
+        press();
     }, { passive: false });
 
     ui.action.addEventListener('click', () => {
-        if (game.state === STATE.MENU) startPlaying();
+        if (game.state === STATE.MENU) goReady();
         else if (game.state === STATE.PAUSED) setState(STATE.PLAYING);
-        else if (game.state === STATE.GAMEOVER) startPlaying();
+        else if (game.state === STATE.GAMEOVER && game.canRestart) goReady();
     });
 
     ui.pause.addEventListener('click', togglePause);
-    ui.restart.addEventListener('click', restart);
+    ui.restart.addEventListener('click', goReady);
 
     const autoPause = () => {
         if (game.state === STATE.PLAYING) setState(STATE.PAUSED);

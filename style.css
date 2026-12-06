@@ -15,8 +15,8 @@ body {
 
 #game {
     position: relative;
-    width: 400px;
-    height: 600px;
+    width: 288px;
+    height: 512px;
 }
 
 #canvas {
@@ -72,9 +72,28 @@ body {
     display: none;
 }
 
+/* Get Ready: a hint over the live playfield; taps go through to the canvas */
+#overlay.hint {
+    background: transparent;
+    justify-content: flex-start;
+    padding-top: 130px;
+    gap: 8px;
+    pointer-events: none;
+    animation: hint-in 0.5s ease-out;
+}
+
+#overlay.hint p {
+    text-shadow: 2px 2px 0 #000;
+}
+
+@keyframes hint-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
 #overlay h1 {
     margin: 0;
-    font-size: 40px;
+    font-size: 36px;
     text-shadow: 3px 3px 0 #000;
 }
 
@@ -95,11 +114,16 @@ body {
     box-shadow: 0 4px 0 #b38f00;
 }
 
-#overlay button:hover {
+#overlay button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+#overlay button:not(:disabled):hover {
     background: #ffd633;
 }
 
-#overlay button:active {
+#overlay button:not(:disabled):active {
     transform: translateY(2px);
     box-shadow: 0 2px 0 #b38f00;
 }
