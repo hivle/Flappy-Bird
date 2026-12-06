@@ -214,6 +214,31 @@ body {
     to { opacity: 1; }
 }
 
+/* Game over, staged like the original: banner, then score card, then buttons */
+.invisible {
+    visibility: hidden;
+}
+
+.banner-in {
+    animation: banner-in 1s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes banner-in {
+    0% { opacity: 0; transform: translateY(0); }
+    12% { transform: translateY(-8px); }
+    28% { transform: translateY(0); }
+    100% { opacity: 1; }
+}
+
+.slide-in {
+    animation: slide-in 0.5s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes slide-in {
+    from { transform: translateY(240px); }
+    to { transform: none; }
+}
+
 /* Top Scores: anchor to the top so the list and Back stay above the ground */
 #overlay.top {
     justify-content: flex-start;
@@ -310,13 +335,11 @@ body {
 .stats dd {
     margin: 0;
     text-align: right;
-    font-size: 26px;
-    line-height: 1;
-    color: #fff;
-    text-shadow:
-        -2px -2px 0 var(--ink), 0 -2px 0 var(--ink), 2px -2px 0 var(--ink),
-        -2px 0 0 var(--ink), 2px 0 0 var(--ink),
-        -2px 2px 0 var(--ink), 0 2px 0 var(--ink), 2px 2px 0 var(--ink);
+    line-height: 0;
+}
+
+.stats dd svg {
+    display: inline-block;
 }
 
 .badge {

@@ -1,4 +1,4 @@
-console.log('[flappy] build 2026-12-06 v8.2');
+console.log('[flappy] build 2026-12-06 v9');
 
 // Gameplay values follow the original game's mechanics. Units are pixels at
 // the 2x art scale on a 288x512 playfield, and simulation steps (60 per second).
@@ -40,7 +40,9 @@ const CONFIG = {
     },
     timing: {
         readyInputDelay: 30,    // steps on Get Ready before a tap is accepted
-        gameOverDelay: 34,      // steps from a crash to the game-over screen
+        dieSoundDelay: 17,      // after a pipe crash, the falling sound plays this many steps later
+        gameOverDelay: 34,      // steps from a crash to the game-over banner
+        gameOverPanelDelay: 93, // ...and to the score card sliding in
         restartDelay: 123,      // steps from a crash until restart is allowed...
         restartDelayScored: 153, // ...or this many when the score is above 0
         flashSteps: 60,         // white crash flash, fades out with an ease-out curve
@@ -127,6 +129,7 @@ class Bird {
         const c = CONFIG.bird;
         this.hovering = false;
         if (this.y < 0 || this.dead) return; // no flapping once above the top edge
+        playSound('wing');
         this.wings.play(true);
         this.velocity = f32(c.flapVelocity);
         this.gravity = f32(c.gravity);
@@ -168,6 +171,217 @@ class Bird {
     }
 }
 
+// ---------- Sound: our own effects, synthesised with Web Audio ----------
+// They play at the same moments as the original's: wing on a flap, point on
+// a score, hit on a crash, a falling sound after a pipe crash, and a swoosh
+// for screen changes.
+
+const sound = {
+    enabled: readStorage('flappy.sound') !== 'off',
+    ctx: null,
+    out: null,
+    noise: null,
+};
+
+// Browsers only allow audio after a user gesture, so this runs on each one.
+function ensureAudio() {
+    if (!sound.enabled) return;
+    try {
+        if (!sound.ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return;
+            sound.ctx = new AudioCtx();
+            sound.out = sound.ctx.createGain();
+            sound.out.gain.value = 0.5;
+            sound.out.connect(sound.ctx.destination);
+            const length = sound.ctx.sampleRate; // 1 s of white noise
+            sound.noise = sound.ctx.createBuffer(1, length, sound.ctx.sampleRate);
+            const data = sound.noise.getChannelData(0);
+            for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+        }
+        if (sound.ctx.state === 'suspended') sound.ctx.resume();
+    } catch (e) {
+        // no audio available: play silently
+    }
+}
+
+function envelope(gain, t, attack, peak, release) {
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(peak, t + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + attack + release);
+    return gain;
+}
+
+function noiseAt(ac, t, duration) {
+    const src = ac.createBufferSource();
+    src.buffer = sound.noise;
+    src.start(t, Math.random() * 0.5, duration);
+    return src;
+}
+
+function toneAt(ac, type, t, duration) {
+    const osc = ac.createOscillator();
+    osc.type = type;
+    osc.start(t);
+    osc.stop(t + duration);
+    return osc;
+}
+
+const SOUNDS = {
+    wing(ac, out, t) { // a short feathery "fwip"
+        const filter = ac.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.Q.value = 1.4;
+        filter.frequency.setValueAtTime(2200, t);
+        filter.frequency.exponentialRampToValueAtTime(500, t + 0.1);
+        noiseAt(ac, t, 0.12).connect(filter).connect(envelope(ac.createGain(), t, 0.01, 0.9, 0.1)).connect(out);
+    },
+    point(ac, out, t) { // a bright two-note blip
+        [[988, 0], [1480, 0.07]].forEach(([freq, dt]) => {
+            const osc = toneAt(ac, 'square', t + dt, 0.13);
+            osc.frequency.value = freq;
+            osc.connect(envelope(ac.createGain(), t + dt, 0.005, 0.16, 0.11)).connect(out);
+        });
+    },
+    hit(ac, out, t) { // a dull thud
+        const filter = ac.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 900;
+        noiseAt(ac, t, 0.15).connect(filter).connect(envelope(ac.createGain(), t, 0.003, 0.9, 0.13)).connect(out);
+        const osc = toneAt(ac, 'sine', t, 0.18);
+        osc.frequency.setValueAtTime(190, t);
+        osc.frequency.exponentialRampToValueAtTime(45, t + 0.16);
+        osc.connect(envelope(ac.createGain(), t, 0.003, 0.8, 0.16)).connect(out);
+    },
+    die(ac, out, t) { // a falling whistle
+        const osc = toneAt(ac, 'triangle', t, 0.56);
+        osc.frequency.setValueAtTime(620, t);
+        osc.frequency.exponentialRampToValueAtTime(130, t + 0.5);
+        osc.connect(envelope(ac.createGain(), t, 0.02, 0.35, 0.5)).connect(out);
+    },
+    swoosh(ac, out, t) { // a soft rising whoosh
+        const filter = ac.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.Q.value = 0.9;
+        filter.frequency.setValueAtTime(350, t);
+        filter.frequency.exponentialRampToValueAtTime(2600, t + 0.3);
+        noiseAt(ac, t, 0.36).connect(filter).connect(envelope(ac.createGain(), t, 0.15, 0.4, 0.18)).connect(out);
+    },
+};
+
+function playSound(name) {
+    if (!sound.enabled || !sound.ctx) return;
+    try {
+        SOUNDS[name](sound.ctx, sound.out, sound.ctx.currentTime + 0.005);
+    } catch (e) {
+        // an audio failure must never break the game
+    }
+}
+
+function setSoundEnabled(on) {
+    sound.enabled = on;
+    writeStorage('flappy.sound', on ? 'on' : 'off');
+    refreshSoundButton();
+    if (on) ensureAudio();
+    else if (sound.ctx) sound.ctx.suspend();
+}
+
+function refreshSoundButton() {
+    ui.sound.textContent = sound.enabled ? 'Sound on' : 'Sound off';
+    ui.sound.setAttribute('aria-pressed', String(sound.enabled));
+}
+
+// ---------- Score digits: our own 6x9 pixel font, 4 px per cell ----------
+const DIGIT_ROWS = {
+    0: ['.####.', '##..##', '##..##', '##..##', '##..##', '##..##', '##..##', '##..##', '.####.'],
+    1: ['..##..', '.###..', '####..', '..##..', '..##..', '..##..', '..##..', '..##..', '######'],
+    2: ['.####.', '##..##', '....##', '...##.', '..##..', '.##...', '##....', '##....', '######'],
+    3: ['.####.', '##..##', '....##', '..###.', '....##', '....##', '....##', '##..##', '.####.'],
+    4: ['...##.', '..###.', '.####.', '##.##.', '##.##.', '######', '...##.', '...##.', '...##.'],
+    5: ['######', '##....', '##....', '#####.', '....##', '....##', '....##', '##..##', '.####.'],
+    6: ['.####.', '##..##', '##....', '#####.', '##..##', '##..##', '##..##', '##..##', '.####.'],
+    7: ['######', '....##', '....##', '...##.', '...##.', '..##..', '..##..', '..##..', '..##..'],
+    8: ['.####.', '##..##', '##..##', '.####.', '##..##', '##..##', '##..##', '##..##', '.####.'],
+    9: ['.####.', '##..##', '##..##', '##..##', '.#####', '....##', '....##', '##..##', '.####.'],
+};
+const DIGIT = { cols: 6, rows: 9, cell: 4, gap: 2, outline: 2, shadow: 3 };
+const INK = '#2e2533';
+
+// Draws a number centred on (cx, cy) in playfield pixels, snapping every
+// cell to whole screen pixels so the digits stay sharp at any scale.
+function drawNumber(value, cx, cy) {
+    const text = String(value);
+    const width = DIGIT.cols * DIGIT.cell;
+    const height = DIGIT.rows * DIGIT.cell;
+    const total = text.length * width + (text.length - 1) * DIGIT.gap;
+    const x0 = Math.round(cx - total / 2);
+    const y0 = Math.round(cy - height / 2);
+    const cells = [];
+    [...text].forEach((ch, i) => {
+        DIGIT_ROWS[ch].forEach((row, r) => {
+            for (let c = 0; c < row.length; c++) {
+                if (row[c] === '#') cells.push([x0 + i * (width + DIGIT.gap) + c * DIGIT.cell, y0 + r * DIGIT.cell]);
+            }
+        });
+    });
+    const kx = canvas.width / CONFIG.width;
+    const ky = canvas.height / CONFIG.height;
+    const rect = (x, y, w, h) => {
+        const X = Math.round(x * kx);
+        const Y = Math.round(y * ky);
+        ctx.fillRect(X, Y, Math.round((x + w) * kx) - X, Math.round((y + h) * ky) - Y);
+    };
+    const o = DIGIT.outline;
+    const s = DIGIT.cell;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = INK;
+    for (const [x, y] of cells) rect(x - o, y - o + DIGIT.shadow, s + 2 * o, s + 2 * o); // drop shadow
+    for (const [x, y] of cells) rect(x - o, y - o, s + 2 * o, s + 2 * o);                // outline
+    ctx.fillStyle = '#fff';
+    for (const [x, y] of cells) rect(x, y, s, s);
+    ctx.restore();
+}
+
+// The same digits as a small SVG, for the score card (sharp at any scale).
+function numberSVG(value, cell = 2.5) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const text = String(value);
+    const o = 1.5;            // outline
+    const shadow = 1.5;
+    const gap = cell * 0.5;
+    const digitW = DIGIT.cols * cell;
+    const width = text.length * digitW + (text.length - 1) * gap + 2 * o;
+    const height = DIGIT.rows * cell + 2 * o + shadow;
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+    svg.setAttribute('width', width);
+    svg.setAttribute('height', height);
+    svg.setAttribute('shape-rendering', 'crispEdges');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', text);
+    const layers = [[INK, shadow, o], [INK, 0, o], ['#fff', 0, 0]]; // shadow, outline, fill
+    for (const [fill, dy, grow] of layers) {
+        const g = document.createElementNS(ns, 'g');
+        g.setAttribute('fill', fill);
+        [...text].forEach((ch, i) => {
+            DIGIT_ROWS[ch].forEach((row, r) => {
+                for (let c = 0; c < row.length; c++) {
+                    if (row[c] !== '#') continue;
+                    const rect = document.createElementNS(ns, 'rect');
+                    rect.setAttribute('x', o + i * (digitW + gap) + c * cell - grow);
+                    rect.setAttribute('y', o + r * cell - grow + dy);
+                    rect.setAttribute('width', cell + 2 * grow);
+                    rect.setAttribute('height', cell + 2 * grow);
+                    g.appendChild(rect);
+                }
+            });
+        });
+        svg.appendChild(g);
+    }
+    return svg;
+}
+
 const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
 
@@ -193,6 +407,8 @@ const game = {
     view: null,             // which overlay screen is showing (null: none)
     prevView: null,         // where Back returns to from Top Scores
     renderScale: 1,         // canvas pixels per playfield pixel
+    panelShown: false,      // game over: the score card has slid in
+    pipeCrash: false,       // game over: crashed into a pipe (the falling sound follows)
 };
 
 const ui = {
@@ -202,7 +418,9 @@ const ui = {
     action: document.getElementById('actionBtn'),
     pause: document.getElementById('pauseBtn'),
     restart: document.getElementById('restartBtn'),
+    sound: document.getElementById('soundBtn'),
     scores: document.getElementById('scoresBtn'),
+    buttons: document.querySelector('#overlay .buttons'),
     fade: document.getElementById('fade'),
     card: document.getElementById('scoreCard'),
     medal: document.getElementById('medal'),
@@ -376,6 +594,8 @@ function resetGame() {
     game.groundOffset = 0;
     game.flashStep = -1;
     game.canRestart = false;
+    game.panelShown = false;
+    game.pipeCrash = false;
 }
 
 function setState(next) {
@@ -407,6 +627,9 @@ function showView(view) {
         return;
     }
     const v = VIEWS[view];
+    ui.title.classList.remove('banner-in');
+    ui.card.classList.remove('slide-in', 'invisible');
+    ui.buttons.classList.remove('invisible');
     ui.title.textContent = v.title;
     ui.subtitle.textContent = v.subtitle || '';
     ui.subtitle.hidden = !v.subtitle;
@@ -418,6 +641,11 @@ function showView(view) {
     ui.board.hidden = !v.board;
     if (v.card) fillScoreCard();
     if (v.board) fillLeaderboard();
+    if (view === 'gameover') {
+        // As in the original: banner first, then the score card, then the buttons.
+        ui.card.classList.toggle('invisible', !game.panelShown);
+        ui.buttons.classList.toggle('invisible', !game.canRestart);
+    }
     ui.overlay.classList.toggle('hint', !!v.hint);
     ui.overlay.classList.toggle('top', !!v.board);
     ui.overlay.classList.remove('hidden');
@@ -428,8 +656,8 @@ function fillScoreCard() {
     if (tier) ui.medal.dataset.tier = tier;
     else delete ui.medal.dataset.tier;
     ui.medalName.textContent = tier || 'No medal';
-    ui.cardScore.textContent = game.score;
-    ui.cardBest.textContent = game.best;
+    ui.cardScore.replaceChildren(numberSVG(game.score));
+    ui.cardBest.replaceChildren(numberSVG(game.best));
     ui.newBest.hidden = !game.newBest;
 }
 
@@ -461,8 +689,9 @@ function fillLeaderboard() {
 }
 
 function openScores() {
-    if (game.view !== 'menu' && game.view !== 'gameover') return;
+    if (game.view !== 'menu' && !(game.view === 'gameover' && game.canRestart)) return;
     game.prevView = game.view;
+    playSound('swoosh');
     showView('scores');
 }
 
@@ -472,6 +701,7 @@ function closeScores() {
 
 function showGameOverScreen() {
     showView('gameover');
+    ui.title.classList.add('banner-in');
 }
 
 function goReady() {
@@ -483,6 +713,7 @@ function goReady() {
 // As in the original, a new fade only starts once the previous one has finished.
 function fadeToReady() {
     if (game.fade) return;
+    playSound('swoosh');
     startFade(true);
 }
 
@@ -570,6 +801,7 @@ function updatePipes() {
     // A point counts when the first pipe's leading edge reaches the bird's hitbox edge.
     if (game.speed > 0 && game.pipesHidden <= 0 && (pipes[0].x === game.bird.x || pipes[0].x === game.bird.x - 1)) {
         game.score++;
+        playSound('point');
     }
     if (pipes[0].x < -p.width) {
         pipes[0].x = pipes[1].x;
@@ -599,7 +831,7 @@ function checkCollisions() {
     const s = CONFIG.bird.size;
     const p = CONFIG.pipe;
     if (b.y >= CONFIG.groundY - s) {
-        crash();
+        crash('ground');
         return;
     }
     if (game.pipesHidden > 0) return;
@@ -607,15 +839,18 @@ function checkCollisions() {
         const upperY = pipe.lowerTop - p.gap - p.height;
         if (overlaps(b.x, b.y, s, s, pipe.x, upperY, p.width, p.height) ||
             overlaps(b.x, b.y, s, s, pipe.x, pipe.lowerTop, p.width, p.height)) {
-            crash();
+            crash('pipe');
             return;
         }
     }
 }
 
-function crash() {
+function crash(kind) {
     game.speed = 0;
     game.bird.dead = true;
+    game.pipeCrash = kind === 'pipe';
+    game.panelShown = false;
+    playSound('hit');
     game.flashStep = 1; // the original advances the new flash once immediately
     game.canRestart = false;
     const previousBest = Math.max(game.best, loadBest()); // another tab may have saved a higher best
@@ -632,11 +867,27 @@ function updateFlash() {
 
 function updateGameOver() {
     const t = CONFIG.timing;
-    if (game.stateSteps === t.gameOverDelay) showGameOverScreen();
+    const n = game.stateSteps;
+    if (n === t.dieSoundDelay && game.pipeCrash) playSound('die');
+    if (n === t.gameOverDelay) {
+        showGameOverScreen();
+        playSound('swoosh');
+    }
+    if (n === t.gameOverPanelDelay) {
+        game.panelShown = true;
+        if (game.view === 'gameover') {
+            ui.card.classList.remove('invisible');
+            ui.card.classList.add('slide-in');
+        }
+        playSound('swoosh');
+    }
     const restartAt = game.score > 0 ? t.restartDelayScored : t.restartDelay;
-    if (!game.canRestart && game.stateSteps >= restartAt) {
+    if (!game.canRestart && n >= restartAt) {
         game.canRestart = true;
-        if (game.view === 'gameover') ui.action.disabled = false;
+        if (game.view === 'gameover') {
+            ui.action.disabled = false;
+            ui.buttons.classList.remove('invisible');
+        }
         ui.restart.disabled = false;
     }
 }
@@ -676,21 +927,12 @@ function drawGround() {
     }
 }
 
-// The original centres its 44 px tall digits on (144, 100) and stops drawing
-// them once the game-over screen appears.
+// Like the original, the score is centred on (144, 100) and is hidden once the
+// game-over screen appears. The digits are our own pixel font.
 function drawScore() {
     if (game.state === STATE.MENU) return;
     if (game.state === STATE.GAMEOVER && game.stateSteps >= CONFIG.timing.gameOverDelay) return;
-    ctx.font = '56px "flappy", sans-serif';
-    ctx.textBaseline = 'alphabetic';
-    const text = game.score.toString();
-    const m = ctx.measureText(text);
-    const x = (CONFIG.width - m.width) / 2;
-    const y = 100 + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
-    ctx.fillStyle = 'black';
-    ctx.fillText(text, x + 3, y + 3);
-    ctx.fillStyle = 'white';
-    ctx.fillText(text, x, y);
+    drawNumber(game.score, CONFIG.width / 2, 100);
 }
 
 function drawFlash() {
@@ -732,6 +974,9 @@ function bindInput() {
         if (e.ctrlKey || e.metaKey || e.altKey) return; // leave browser shortcuts (e.g. Ctrl+P) alone
         if (e.code === 'Escape') {
             closeScores();
+        } else if (e.code === 'KeyM') {
+            if (e.repeat) return;
+            setSoundEnabled(!sound.enabled);
         } else if (e.code === 'Space') {
             // On a menu screen, Space presses the focused button, as Enter does.
             const el = document.activeElement;
@@ -775,6 +1020,7 @@ function bindInput() {
     });
 
     ui.pause.addEventListener('click', togglePause);
+    ui.sound.addEventListener('click', () => setSoundEnabled(!sound.enabled));
     ui.restart.addEventListener('click', () => {
         if (game.fade && game.fade.out) return;
         if (game.state === STATE.PAUSED) {
@@ -829,6 +1075,9 @@ function watchPixelRatio() {
 window.addEventListener('resize', fitToViewport);
 fitToViewport();
 watchPixelRatio();
+refreshSoundButton();
+// Capture phase: unlock audio before the game reacts to the same gesture.
+['pointerdown', 'keydown', 'touchend'].forEach(type => window.addEventListener(type, ensureAudio, { capture: true, passive: true }));
 
 preload().then(() => {
     resetGame();
