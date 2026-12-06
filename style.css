@@ -43,10 +43,12 @@ body {
 /* The game is laid out at the original's 288x512 and scaled to fit the
    window from sketch.js (fitToViewport). */
 #game {
-    position: relative;
+    position: fixed;
+    left: 0;
+    top: 0;
     width: 288px;
     height: 512px;
-    flex: none;
+    transform-origin: 0 0; /* fitToViewport positions and scales it */
 }
 
 #canvas {
@@ -55,6 +57,7 @@ body {
     height: 512px;
     background: #70c5ce;
     touch-action: manipulation;
+    image-rendering: pixelated;
 }
 
 /* ---------- Pixel-style buttons: notched 3px outline, bevel, press-down ---------- */

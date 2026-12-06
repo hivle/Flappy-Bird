@@ -1,4 +1,4 @@
-console.log('[flappy] build 2026-12-06 v8.1');
+console.log('[flappy] build 2026-12-06 v8.2');
 
 // Gameplay values follow the original game's mechanics. Units are pixels at
 // the 2x art scale on a 288x512 playfield, and simulation steps (60 per second).
@@ -57,7 +57,8 @@ const CONFIG = {
 
 const f32 = Math.fround; // the original does its physics in 32-bit floats
 
-const memoryStore = {}; // fallback for localStorage (see readStorage)
+const memoryStore = {}; // what this session could not save (see writeStorage)
+const unreadable = {};  // keys whose latest read threw (see readStorage)
 
 const STATE = { MENU: 'menu', READY: 'ready', PLAYING: 'playing', PAUSED: 'paused', GAMEOVER: 'gameover' };
 
@@ -170,6 +171,8 @@ class Bird {
 const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
 
+migrateLegacyBest();
+
 const game = {
     width: CONFIG.width,
     height: CONFIG.height,
@@ -212,40 +215,63 @@ const ui = {
     noScores: document.getElementById('noScores'),
 };
 
-// Scores live in this browser's localStorage. If storage is unavailable
-// (private mode, blocked, full) they are kept in memoryStore for this session.
+// Scores live in this browser's localStorage. Anything that cannot be saved
+// (private mode, blocked, full) is kept in memoryStore for this session and
+// merged with what is stored, so other tabs' scores are never overwritten.
 function readStorage(key) {
-    if (key in memoryStore) return memoryStore[key];
     try {
-        return localStorage.getItem(key);
+        const value = localStorage.getItem(key);
+        unreadable[key] = false;
+        return value;
     } catch (e) {
+        unreadable[key] = true;
         return null;
     }
 }
 
 function writeStorage(key, value) {
-    try {
-        localStorage.setItem(key, value);
-        delete memoryStore[key];
-    } catch (e) {
-        memoryStore[key] = value;
+    if (!unreadable[key]) { // never write over data we could not read just now
+        try {
+            localStorage.setItem(key, value);
+            delete memoryStore[key];
+            return;
+        } catch (e) {
+            // full or blocked: keep it in memory below
+        }
     }
+    memoryStore[key] = value;
 }
 
-function loadScores() {
+function parseScores(text) {
     try {
-        const list = JSON.parse(readStorage('flappy.scores') || '[]');
+        const list = JSON.parse(text || '[]');
         if (!Array.isArray(list)) return [];
-        return list
-            .filter(e => e && Number.isInteger(e.score) && e.score > 0 && typeof e.date === 'string')
-            .slice(0, CONFIG.topScores);
+        return list.filter(e => e && Number.isInteger(e.score) && e.score > 0 && typeof e.date === 'string');
     } catch (e) {
         return [];
     }
 }
 
+function byScore(a, b) {
+    return b.score - a.score || a.date.localeCompare(b.date);
+}
+
+// Stored runs plus this session's unsaved ones, best first.
+function loadScores() {
+    const seen = new Set();
+    return [...parseScores(readStorage('flappy.scores')), ...parseScores(memoryStore['flappy.scores'])]
+        .filter(e => {
+            const key = e.score + '|' + e.date;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        })
+        .sort(byScore)
+        .slice(0, CONFIG.topScores);
+}
+
 function loadBest() {
-    const saved = parseInt(readStorage('flappy.best'), 10) || 0;
+    const saved = Math.max(parseInt(readStorage('flappy.best'), 10) || 0, parseInt(memoryStore['flappy.best'], 10) || 0);
     const top = loadScores()[0];
     return Math.max(saved, top ? top.score : 0);
 }
@@ -255,10 +281,21 @@ function recordScore(score) {
     const entry = { score, date: new Date().toISOString() };
     const list = loadScores(); // re-read: another tab may have added scores
     list.push(entry);
-    list.sort((a, b) => b.score - a.score || a.date.localeCompare(b.date));
+    list.sort(byScore);
     const top = list.slice(0, CONFIG.topScores);
     writeStorage('flappy.scores', JSON.stringify(top));
     return top.includes(entry) ? entry : null;
+}
+
+// Before v8 only the best score was saved, not a list. Carry it over once so
+// Top Scores agrees with the Best on the score card (its date is unknown).
+function migrateLegacyBest() {
+    const saved = parseInt(readStorage('flappy.best'), 10) || 0;
+    const list = loadScores();
+    if (saved > (list.length ? list[0].score : 0)) {
+        list.unshift({ score: saved, date: '' });
+        writeStorage('flappy.scores', JSON.stringify(list.slice(0, CONFIG.topScores)));
+    }
 }
 
 function medalFor(score) {
@@ -344,6 +381,10 @@ function resetGame() {
 function setState(next) {
     game.state = next;
     game.stateSteps = 0;
+    // Back to the game: drop focus from any button so Space flaps again.
+    if ((next === STATE.READY || next === STATE.PLAYING) && document.activeElement instanceof HTMLButtonElement) {
+        document.activeElement.blur();
+    }
     ui.pause.disabled = !(next === STATE.PLAYING || next === STATE.PAUSED);
     ui.pause.textContent = next === STATE.PAUSED ? 'Resume' : 'Pause';
     ui.restart.disabled = next !== STATE.PAUSED; // re-enabled after a crash once restart is allowed
@@ -393,8 +434,12 @@ function fillScoreCard() {
 }
 
 function formatDate(iso) {
+    if (!iso) return '';
     const d = new Date(iso);
-    return isNaN(d) ? '' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    if (isNaN(d)) return '';
+    const options = { month: 'short', day: 'numeric' };
+    if (d.getFullYear() !== new Date().getFullYear()) options.year = 'numeric';
+    return d.toLocaleDateString(undefined, options);
 }
 
 function fillLeaderboard() {
@@ -658,7 +703,7 @@ function drawFlash() {
 }
 
 function render() {
-    ctx.setTransform(game.renderScale, 0, 0, game.renderScale, 0, 0);
+    ctx.setTransform(canvas.width / CONFIG.width, 0, 0, canvas.height / CONFIG.height, 0, 0);
     ctx.imageSmoothingEnabled = false; // keep the pixel art crisp when scaled up
     drawBackground();
     drawPipes();
@@ -688,6 +733,9 @@ function bindInput() {
         if (e.code === 'Escape') {
             closeScores();
         } else if (e.code === 'Space') {
+            // On a menu screen, Space presses the focused button, as Enter does.
+            const el = document.activeElement;
+            if (game.view && game.view !== 'ready' && el instanceof HTMLButtonElement && !el.disabled && el.offsetParent) return;
             e.preventDefault();
             if (e.repeat) return;
             press();
@@ -711,7 +759,8 @@ function bindInput() {
         press();
     }, { passive: false });
 
-    ui.action.addEventListener('click', () => {
+    ui.action.addEventListener('click', e => {
+        if (e.detail > 1) return; // a double-click's second click lands on the next screen's button
         if (game.fade && game.fade.out) return;
         if (game.view === 'menu') fadeToReady();
         else if (game.view === 'paused') setState(STATE.PLAYING);
@@ -719,7 +768,8 @@ function bindInput() {
         else if (game.view === 'scores') closeScores();
     });
 
-    ui.scores.addEventListener('click', () => {
+    ui.scores.addEventListener('click', e => {
+        if (e.detail > 1) return;
         if (game.fade && game.fade.out) return;
         openScores();
     });
@@ -744,24 +794,41 @@ function bindInput() {
     window.addEventListener('blur', autoPause);
 }
 
-// Scale the 288x512 playfield to fill the window, and give the canvas one
-// pixel per screen pixel so the art stays sharp at any size.
+// Scale the 288x512 playfield to fill the window. The canvas gets a whole
+// number of screen pixels in an exact 9:16 shape and sits on a pixel boundary,
+// so it is shown 1:1 and the pixel art stays sharp at any size.
 function fitToViewport() {
-    const s = Math.min(window.innerWidth / CONFIG.width, window.innerHeight / CONFIG.height);
-    const k = s * (window.devicePixelRatio || 1);
-    const w = Math.max(1, Math.round(CONFIG.width * k));
-    const h = Math.max(1, Math.round(CONFIG.height * k));
+    const dpr = window.devicePixelRatio || 1;
+    const availW = Math.floor(window.innerWidth * dpr);
+    const availH = Math.floor(window.innerHeight * dpr);
+    const m = Math.max(1, Math.floor(Math.min(availW / 9, availH / 16))); // 288x512 is 9:16
+    const w = 9 * m;
+    const h = 16 * m;
     if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
     }
     game.renderScale = w / CONFIG.width;
-    document.getElementById('game').style.transform = `scale(${s})`;
+    const left = Math.floor((availW - w) / 2) / dpr;
+    const top = Math.floor((availH - h) / 2) / dpr;
+    document.getElementById('game').style.transform =
+        `translate(${left}px, ${top}px) scale(${w / dpr / CONFIG.width})`;
     if (game.bird && game.birdFrames) render(); // repaint now; resizing clears the canvas
+}
+
+// Re-fit when the pixel density changes (e.g. moving to another monitor),
+// in case the browser does not also send a resize.
+function watchPixelRatio() {
+    window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`)
+        .addEventListener('change', () => {
+            fitToViewport();
+            watchPixelRatio();
+        }, { once: true });
 }
 
 window.addEventListener('resize', fitToViewport);
 fitToViewport();
+watchPixelRatio();
 
 preload().then(() => {
     resetGame();
