@@ -1,4 +1,4 @@
-console.log('[flappy] build 2026-12-06 v7.2');
+console.log('[flappy] build 2026-12-06 v7.3');
 
 // Gameplay values follow the original game's mechanics. Units are pixels at
 // the 2x art scale on a 288x512 playfield, and simulation steps (60 per second).
@@ -321,8 +321,9 @@ function goReady() {
 }
 
 // Like the original: fade to black, start a new round on Get Ready, fade back in.
+// As in the original, a new fade only starts once the previous one has finished.
 function fadeToReady() {
-    if (game.fade && game.fade.out) return;
+    if (game.fade) return;
     startFade(true);
 }
 
