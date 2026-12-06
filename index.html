@@ -4,7 +4,7 @@
     <meta charset="utf-8"/>
     <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, maximum-scale=1.0, user-scalable=0"/>
     <title>Flappy Bird</title>
-    <link rel="stylesheet" type="text/css" href="style.css?v=v7.3">
+    <link rel="stylesheet" type="text/css" href="style.css?v=v8">
   </head>
 
   <body>
@@ -19,12 +19,33 @@
       <div id="overlay">
         <h1 id="overlayTitle">Flappy Bird</h1>
         <p id="overlaySubtitle">Space / click / tap to flap</p>
-        <button id="actionBtn" type="button" disabled>Loading…</button>
+
+        <div id="scoreCard" class="card" hidden>
+          <div class="medal-slot">
+            <div id="medal" class="medal"></div>
+            <span id="medalName" class="medal-name"></span>
+          </div>
+          <dl class="stats">
+            <dt>Score</dt><dd id="cardScore">0</dd>
+            <dt>Best</dt><dd id="cardBest">0</dd>
+          </dl>
+          <span id="newBest" class="badge" hidden>New best!</span>
+        </div>
+
+        <div id="leaderboard" class="card" hidden>
+          <ol id="scoreList"></ol>
+          <p id="noScores" hidden>No scores yet. Go play!</p>
+        </div>
+
+        <div class="buttons">
+          <button id="actionBtn" type="button" disabled>Loading…</button>
+          <button id="scoresBtn" class="secondary" type="button" hidden>Scores</button>
+        </div>
       </div>
 
       <div id="fade"></div>
     </div>
 
-    <script src="sketch.js?v=v7.3"></script>
+    <script src="sketch.js?v=v8"></script>
   </body>
 </html>

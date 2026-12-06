@@ -1,4 +1,4 @@
-console.log('[flappy] build 2026-12-06 v7.3');
+console.log('[flappy] build 2026-12-06 v8');
 
 // Gameplay values follow the original game's mechanics. Units are pixels at
 // the 2x art scale on a 288x512 playfield, and simulation steps (60 per second).
@@ -46,9 +46,18 @@ const CONFIG = {
         flashSteps: 60,         // white crash flash, fades out with an ease-out curve
         fadeSteps: 30,          // black fade out before a new round, and back in after
     },
+    medals: [                   // the original's thresholds; highest first
+        { tier: 'platinum', min: 40 },
+        { tier: 'gold', min: 30 },
+        { tier: 'silver', min: 20 },
+        { tier: 'bronze', min: 10 },
+    ],
+    topScores: 10,              // runs kept on the local leaderboard
 };
 
 const f32 = Math.fround; // the original does its physics in 32-bit floats
+
+const memoryStore = {}; // fallback for localStorage (see readStorage)
 
 const STATE = { MENU: 'menu', READY: 'ready', PLAYING: 'playing', PAUSED: 'paused', GAMEOVER: 'gameover' };
 
@@ -176,6 +185,11 @@ const game = {
     flashStep: -1,
     fade: null,             // { out: true|false, step } while fading to or from black
     canRestart: false,
+    newBest: false,
+    lastEntry: null,        // this run's leaderboard entry, highlighted in the list
+    view: null,             // which overlay screen is showing (null: none)
+    prevView: null,         // where Back returns to from Top Scores
+    renderScale: 1,         // canvas pixels per playfield pixel
 };
 
 const ui = {
@@ -185,23 +199,71 @@ const ui = {
     action: document.getElementById('actionBtn'),
     pause: document.getElementById('pauseBtn'),
     restart: document.getElementById('restartBtn'),
+    scores: document.getElementById('scoresBtn'),
     fade: document.getElementById('fade'),
+    card: document.getElementById('scoreCard'),
+    medal: document.getElementById('medal'),
+    medalName: document.getElementById('medalName'),
+    cardScore: document.getElementById('cardScore'),
+    cardBest: document.getElementById('cardBest'),
+    newBest: document.getElementById('newBest'),
+    board: document.getElementById('leaderboard'),
+    scoreList: document.getElementById('scoreList'),
+    noScores: document.getElementById('noScores'),
 };
 
-function loadBest() {
+// Scores live in this browser's localStorage. If storage is unavailable
+// (private mode, blocked, full) they are kept in memoryStore for this session.
+function readStorage(key) {
+    if (key in memoryStore) return memoryStore[key];
     try {
-        return parseInt(localStorage.getItem('flappy.best'), 10) || 0;
+        return localStorage.getItem(key);
     } catch (e) {
-        return 0;
+        return null;
     }
 }
 
-function saveBest(value) {
+function writeStorage(key, value) {
     try {
-        localStorage.setItem('flappy.best', String(value));
+        localStorage.setItem(key, value);
+        delete memoryStore[key];
     } catch (e) {
-        // storage unavailable (private mode, blocked): keep the best score for this session only
+        memoryStore[key] = value;
     }
+}
+
+function loadScores() {
+    try {
+        const list = JSON.parse(readStorage('flappy.scores') || '[]');
+        if (!Array.isArray(list)) return [];
+        return list
+            .filter(e => e && Number.isInteger(e.score) && e.score > 0 && typeof e.date === 'string')
+            .slice(0, CONFIG.topScores);
+    } catch (e) {
+        return [];
+    }
+}
+
+function loadBest() {
+    const saved = parseInt(readStorage('flappy.best'), 10) || 0;
+    const top = loadScores()[0];
+    return Math.max(saved, top ? top.score : 0);
+}
+
+// Adds a finished run to the top scores. Returns its entry if it made the list.
+function recordScore(score) {
+    const entry = { score, date: new Date().toISOString() };
+    const list = loadScores(); // re-read: another tab may have added scores
+    list.push(entry);
+    list.sort((a, b) => b.score - a.score || a.date.localeCompare(b.date));
+    const top = list.slice(0, CONFIG.topScores);
+    writeStorage('flappy.scores', JSON.stringify(top));
+    return top.includes(entry) ? entry : null;
+}
+
+function medalFor(score) {
+    const medal = CONFIG.medals.find(m => score >= m.min);
+    return medal ? medal.tier : null;
 }
 
 function loadImage(src) {
@@ -285,34 +347,86 @@ function setState(next) {
     ui.pause.disabled = !(next === STATE.PLAYING || next === STATE.PAUSED);
     ui.pause.textContent = next === STATE.PAUSED ? 'Resume' : 'Pause';
     ui.restart.disabled = next !== STATE.PAUSED; // re-enabled after a crash once restart is allowed
-    if (next === STATE.MENU) {
-        showOverlay('Flappy Bird', 'Space / click / tap to flap', 'Play');
-    } else if (next === STATE.READY) {
-        showOverlay('Get Ready', 'Tap, click or press Space', null, { hint: true });
-    } else if (next === STATE.PAUSED) {
-        showOverlay('Paused', '', 'Resume');
-    } else {
-        hideOverlay(); // PLAYING, and GAMEOVER until its screen appears
-    }
+    const views = { menu: 'menu', ready: 'ready', paused: 'paused' };
+    showView(views[next] || null); // PLAYING has none; GAMEOVER's screen appears after a delay
 }
 
-function showOverlay(title, subtitle, action, { hint = false, actionDisabled = false } = {}) {
-    ui.title.textContent = title;
-    ui.subtitle.textContent = subtitle;
-    ui.subtitle.style.display = subtitle ? '' : 'none';
-    ui.action.textContent = action || '';
-    ui.action.style.display = action ? '' : 'none';
-    ui.action.disabled = actionDisabled;
-    ui.overlay.classList.toggle('hint', hint);
+const VIEWS = {
+    menu: { title: 'Flappy Bird', subtitle: 'Space / click / tap to flap', action: 'Play', scores: true },
+    ready: { title: 'Get Ready', subtitle: 'Tap, click or press Space', hint: true },
+    paused: { title: 'Paused', action: 'Resume' },
+    gameover: { title: 'Game Over', action: 'Play Again', scores: true, card: true },
+    scores: { title: 'Top Scores', action: 'Back', board: true },
+};
+
+function showView(view) {
+    game.view = view;
+    if (!view) {
+        ui.overlay.classList.add('hidden');
+        return;
+    }
+    const v = VIEWS[view];
+    ui.title.textContent = v.title;
+    ui.subtitle.textContent = v.subtitle || '';
+    ui.subtitle.hidden = !v.subtitle;
+    ui.action.textContent = v.action || '';
+    ui.action.hidden = !v.action;
+    ui.action.disabled = view === 'gameover' && !game.canRestart;
+    ui.scores.hidden = !v.scores;
+    ui.card.hidden = !v.card;
+    ui.board.hidden = !v.board;
+    if (v.card) fillScoreCard();
+    if (v.board) fillLeaderboard();
+    ui.overlay.classList.toggle('hint', !!v.hint);
+    ui.overlay.classList.toggle('top', !!v.board);
     ui.overlay.classList.remove('hidden');
 }
 
-function hideOverlay() {
-    ui.overlay.classList.add('hidden');
+function fillScoreCard() {
+    const tier = medalFor(game.score);
+    if (tier) ui.medal.dataset.tier = tier;
+    else delete ui.medal.dataset.tier;
+    ui.medalName.textContent = tier || 'No medal';
+    ui.cardScore.textContent = game.score;
+    ui.cardBest.textContent = game.best;
+    ui.newBest.hidden = !game.newBest;
+}
+
+function formatDate(iso) {
+    const d = new Date(iso);
+    return isNaN(d) ? '' : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function fillLeaderboard() {
+    const list = loadScores();
+    const latest = game.lastEntry;
+    ui.scoreList.replaceChildren(...list.map(e => {
+        const li = document.createElement('li');
+        if (latest && e.score === latest.score && e.date === latest.date) li.className = 'latest';
+        const score = document.createElement('span');
+        score.className = 'score';
+        score.textContent = e.score;
+        const date = document.createElement('span');
+        date.className = 'date';
+        date.textContent = formatDate(e.date);
+        li.append(score, date);
+        return li;
+    }));
+    ui.noScores.hidden = list.length > 0;
+}
+
+function openScores() {
+    if (game.view !== 'menu' && game.view !== 'gameover') return;
+    game.prevView = game.view;
+    showView('scores');
+}
+
+function closeScores() {
+    if (game.view === 'scores') showView(game.prevView || 'menu');
 }
 
 function showGameOverScreen() {
-    showOverlay('Game Over', `Score ${game.score} · Best ${game.best}`, 'Play Again', { actionDisabled: !game.canRestart });
+    showView('gameover');
 }
 
 function goReady() {
@@ -366,6 +480,10 @@ function startPlaying() {
 // Space, click or tap on the playfield.
 function press() {
     if (game.fade && game.fade.out) return;
+    if (game.view === 'scores') {
+        closeScores();
+        return;
+    }
     switch (game.state) {
         case STATE.MENU:
             fadeToReady();
@@ -455,11 +573,11 @@ function crash() {
     game.bird.dead = true;
     game.flashStep = 1; // the original advances the new flash once immediately
     game.canRestart = false;
-    game.best = Math.max(game.best, loadBest()); // another tab may have saved a higher best
-    if (game.score > game.best) {
-        game.best = game.score;
-        saveBest(game.best);
-    }
+    const previousBest = Math.max(game.best, loadBest()); // another tab may have saved a higher best
+    game.newBest = game.score > previousBest;
+    game.best = Math.max(previousBest, game.score);
+    if (game.newBest) writeStorage('flappy.best', String(game.best));
+    game.lastEntry = game.score > 0 ? recordScore(game.score) : null;
     setState(STATE.GAMEOVER);
 }
 
@@ -473,7 +591,7 @@ function updateGameOver() {
     const restartAt = game.score > 0 ? t.restartDelayScored : t.restartDelay;
     if (!game.canRestart && game.stateSteps >= restartAt) {
         game.canRestart = true;
-        ui.action.disabled = false;
+        if (game.view === 'gameover') ui.action.disabled = false;
         ui.restart.disabled = false;
     }
 }
@@ -540,6 +658,8 @@ function drawFlash() {
 }
 
 function render() {
+    ctx.setTransform(game.renderScale, 0, 0, game.renderScale, 0, 0);
+    ctx.imageSmoothingEnabled = false; // keep the pixel art crisp when scaled up
     drawBackground();
     drawPipes();
     drawScore();
@@ -565,7 +685,9 @@ function loop(now) {
 function bindInput() {
     window.addEventListener('keydown', e => {
         if (e.ctrlKey || e.metaKey || e.altKey) return; // leave browser shortcuts (e.g. Ctrl+P) alone
-        if (e.code === 'Space') {
+        if (e.code === 'Escape') {
+            closeScores();
+        } else if (e.code === 'Space') {
             e.preventDefault();
             if (e.repeat) return;
             press();
@@ -591,9 +713,15 @@ function bindInput() {
 
     ui.action.addEventListener('click', () => {
         if (game.fade && game.fade.out) return;
-        if (game.state === STATE.MENU) fadeToReady();
-        else if (game.state === STATE.PAUSED) setState(STATE.PLAYING);
-        else if (game.state === STATE.GAMEOVER && game.canRestart) fadeToReady();
+        if (game.view === 'menu') fadeToReady();
+        else if (game.view === 'paused') setState(STATE.PLAYING);
+        else if (game.view === 'gameover' && game.canRestart) fadeToReady();
+        else if (game.view === 'scores') closeScores();
+    });
+
+    ui.scores.addEventListener('click', () => {
+        if (game.fade && game.fade.out) return;
+        openScores();
     });
 
     ui.pause.addEventListener('click', togglePause);
@@ -616,10 +744,20 @@ function bindInput() {
     window.addEventListener('blur', autoPause);
 }
 
-// Shrink the playfield to fit small screens (e.g. phones in landscape).
+// Scale the 288x512 playfield to fill the window, and give the canvas one
+// pixel per screen pixel so the art stays sharp at any size.
 function fitToViewport() {
-    const s = Math.min(1, window.innerWidth / CONFIG.width, window.innerHeight / CONFIG.height);
-    document.getElementById('game').style.transform = s < 1 ? `scale(${s})` : '';
+    const s = Math.min(window.innerWidth / CONFIG.width, window.innerHeight / CONFIG.height);
+    const k = s * (window.devicePixelRatio || 1);
+    const w = Math.max(1, Math.round(CONFIG.width * k));
+    const h = Math.max(1, Math.round(CONFIG.height * k));
+    if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+    }
+    game.renderScale = w / CONFIG.width;
+    document.getElementById('game').style.transform = `scale(${s})`;
+    if (game.bird && game.birdFrames) render(); // repaint now; resizing clears the canvas
 }
 
 window.addEventListener('resize', fitToViewport);
@@ -637,6 +775,6 @@ preload().then(() => {
     ui.subtitle.textContent = location.protocol === 'file:'
         ? 'Serve the folder over http:// instead of opening the file directly.'
         : 'Could not load the game. Reload to try again.';
-    ui.subtitle.style.display = '';
-    ui.action.style.display = 'none';
+    ui.subtitle.hidden = false;
+    ui.action.hidden = true;
 });
