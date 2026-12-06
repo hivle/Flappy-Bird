@@ -1,4 +1,4 @@
-console.log('[flappy] build 2026-12-06 v7.1');
+console.log('[flappy] build 2026-12-06 v7.2');
 
 // Gameplay values follow the original game's mechanics. Units are pixels at
 // the 2x art scale on a 288x512 playfield, and simulation steps (60 per second).
@@ -284,6 +284,7 @@ function setState(next) {
     game.stateSteps = 0;
     ui.pause.disabled = !(next === STATE.PLAYING || next === STATE.PAUSED);
     ui.pause.textContent = next === STATE.PAUSED ? 'Resume' : 'Pause';
+    ui.restart.disabled = next !== STATE.PAUSED; // re-enabled after a crash once restart is allowed
     if (next === STATE.MENU) {
         showOverlay('Flappy Bird', 'Space / click / tap to flap', 'Play');
     } else if (next === STATE.READY) {
@@ -390,7 +391,7 @@ function togglePause() {
 
 const SIM_STEP = 1000 / 60;
 let lastTime = 0;
-let accumulator = 0;
+let accumulator = SIM_STEP / 2; // half a step of slack so 60 Hz frame jitter can't give 0 or 2 steps
 
 function updateGround() {
     game.groundOffset -= game.speed;
@@ -453,6 +454,7 @@ function crash() {
     game.bird.dead = true;
     game.flashStep = 1; // the original advances the new flash once immediately
     game.canRestart = false;
+    game.best = Math.max(game.best, loadBest()); // another tab may have saved a higher best
     if (game.score > game.best) {
         game.best = game.score;
         saveBest(game.best);
@@ -471,6 +473,7 @@ function updateGameOver() {
     if (!game.canRestart && game.stateSteps >= restartAt) {
         game.canRestart = true;
         ui.action.disabled = false;
+        ui.restart.disabled = false;
     }
 }
 
@@ -509,17 +512,21 @@ function drawGround() {
     }
 }
 
+// The original centres its 44 px tall digits on (144, 100) and stops drawing
+// them once the game-over screen appears.
 function drawScore() {
     if (game.state === STATE.MENU) return;
-    ctx.font = '40px "flappy", sans-serif';
+    if (game.state === STATE.GAMEOVER && game.stateSteps >= CONFIG.timing.gameOverDelay) return;
+    ctx.font = '56px "flappy", sans-serif';
     ctx.textBaseline = 'alphabetic';
     const text = game.score.toString();
-    const width = ctx.measureText(text).width;
-    const x = (CONFIG.width - width) / 2;
+    const m = ctx.measureText(text);
+    const x = (CONFIG.width - m.width) / 2;
+    const y = 100 + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
     ctx.fillStyle = 'black';
-    ctx.fillText(text, x + 3, 103);
+    ctx.fillText(text, x + 3, y + 3);
     ctx.fillStyle = 'white';
-    ctx.fillText(text, x, 100);
+    ctx.fillText(text, x, y);
 }
 
 function drawFlash() {
@@ -556,20 +563,25 @@ function loop(now) {
 
 function bindInput() {
     window.addEventListener('keydown', e => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return; // leave browser shortcuts (e.g. Ctrl+P) alone
         if (e.code === 'Space') {
             e.preventDefault();
             if (e.repeat) return;
             press();
         } else if (e.code === 'KeyP') {
             e.preventDefault();
+            if (e.repeat) return;
             togglePause();
         }
     });
 
     canvas.addEventListener('mousedown', e => {
+        if (e.button !== 0) return; // left button only
         e.preventDefault();
         press();
     });
+
+    canvas.addEventListener('contextmenu', e => e.preventDefault());
 
     canvas.addEventListener('touchstart', e => {
         e.preventDefault();
@@ -586,8 +598,12 @@ function bindInput() {
     ui.pause.addEventListener('click', togglePause);
     ui.restart.addEventListener('click', () => {
         if (game.fade && game.fade.out) return;
-        goReady(); // our own control: straight to Get Ready, fading in
-        startFade(false);
+        if (game.state === STATE.PAUSED) {
+            goReady(); // abandon the paused run: straight to Get Ready, fading in
+            startFade(false);
+        } else if (game.state === STATE.GAMEOVER && game.canRestart) {
+            fadeToReady();
+        }
     });
 
     const autoPause = () => {
@@ -599,6 +615,15 @@ function bindInput() {
     window.addEventListener('blur', autoPause);
 }
 
+// Shrink the playfield to fit small screens (e.g. phones in landscape).
+function fitToViewport() {
+    const s = Math.min(1, window.innerWidth / CONFIG.width, window.innerHeight / CONFIG.height);
+    document.getElementById('game').style.transform = s < 1 ? `scale(${s})` : '';
+}
+
+window.addEventListener('resize', fitToViewport);
+fitToViewport();
+
 preload().then(() => {
     resetGame();
     bindInput();
@@ -608,6 +633,9 @@ preload().then(() => {
 }).catch(err => {
     console.error('Failed to load assets', err);
     ui.title.textContent = 'Error';
-    ui.subtitle.textContent = 'Failed to load assets. Serve via http://, not file://.';
+    ui.subtitle.textContent = location.protocol === 'file:'
+        ? 'Serve the folder over http:// instead of opening the file directly.'
+        : 'Could not load the game. Reload to try again.';
+    ui.subtitle.style.display = '';
     ui.action.style.display = 'none';
 });
