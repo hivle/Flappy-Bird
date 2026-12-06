@@ -72,6 +72,16 @@ body {
     display: none;
 }
 
+/* Black fade between rounds, above everything */
+#fade {
+    position: absolute;
+    inset: 0;
+    background: #000;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 5;
+}
+
 /* Get Ready: a hint over the live playfield; taps go through to the canvas */
 #overlay.hint {
     background: transparent;

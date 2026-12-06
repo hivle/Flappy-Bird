@@ -1,4 +1,4 @@
-console.log('[flappy] build 2026-12-06 v7');
+console.log('[flappy] build 2026-12-06 v7.1');
 
 // Gameplay values follow the original game's mechanics. Units are pixels at
 // the 2x art scale on a 288x512 playfield, and simulation steps (60 per second).
@@ -41,9 +41,10 @@ const CONFIG = {
     timing: {
         readyInputDelay: 30,    // steps on Get Ready before a tap is accepted
         gameOverDelay: 34,      // steps from a crash to the game-over screen
-        restartDelay: 124,      // steps from a crash until restart is allowed...
-        restartDelayScored: 154, // ...or this many when the score is above 0
+        restartDelay: 123,      // steps from a crash until restart is allowed...
+        restartDelayScored: 153, // ...or this many when the score is above 0
         flashSteps: 60,         // white crash flash, fades out with an ease-out curve
+        fadeSteps: 30,          // black fade out before a new round, and back in after
     },
 };
 
@@ -173,6 +174,7 @@ const game = {
     state: STATE.MENU,
     stateSteps: 0,
     flashStep: -1,
+    fade: null,             // { out: true|false, step } while fading to or from black
     canRestart: false,
 };
 
@@ -183,6 +185,7 @@ const ui = {
     action: document.getElementById('actionBtn'),
     pause: document.getElementById('pauseBtn'),
     restart: document.getElementById('restartBtn'),
+    fade: document.getElementById('fade'),
 };
 
 function loadBest() {
@@ -316,6 +319,43 @@ function goReady() {
     setState(STATE.READY);
 }
 
+// Like the original: fade to black, start a new round on Get Ready, fade back in.
+function fadeToReady() {
+    if (game.fade && game.fade.out) return;
+    startFade(true);
+}
+
+function startFade(out) {
+    game.fade = { out, step: 1 }; // the original advances a new fade once immediately
+    applyFade();
+}
+
+function fadeAlpha() {
+    if (!game.fade) return 0;
+    const n = CONFIG.timing.fadeSteps;
+    const t = Math.floor(game.fade.step * 100 / n + 1e-6) / 100;
+    const eased = Math.pow(t - 1, 3) + 1; // ease-out cubic
+    return game.fade.out ? eased : 1 - eased;
+}
+
+function applyFade() {
+    ui.fade.style.opacity = String(fadeAlpha());
+}
+
+function updateFade() {
+    if (!game.fade) return;
+    game.fade.step++;
+    if (game.fade.step >= CONFIG.timing.fadeSteps) {
+        const wasOut = game.fade.out;
+        game.fade = null;
+        if (wasOut) {
+            goReady();
+            startFade(false);
+        }
+    }
+    applyFade();
+}
+
 function startPlaying() {
     setState(STATE.PLAYING);
     game.bird.flap();
@@ -323,9 +363,10 @@ function startPlaying() {
 
 // Space, click or tap on the playfield.
 function press() {
+    if (game.fade && game.fade.out) return;
     switch (game.state) {
         case STATE.MENU:
-            goReady();
+            fadeToReady();
             break;
         case STATE.READY:
             if (game.stateSteps >= CONFIG.timing.readyInputDelay) startPlaying();
@@ -337,7 +378,7 @@ function press() {
             setState(STATE.PLAYING);
             break;
         case STATE.GAMEOVER:
-            if (game.canRestart) goReady();
+            if (game.canRestart) fadeToReady();
             break;
     }
 }
@@ -410,7 +451,7 @@ function checkCollisions() {
 function crash() {
     game.speed = 0;
     game.bird.dead = true;
-    game.flashStep = 0;
+    game.flashStep = 1; // the original advances the new flash once immediately
     game.canRestart = false;
     if (game.score > game.best) {
         game.best = game.score;
@@ -442,6 +483,7 @@ function step() {
     checkCollisions();
     updateFlash();
     if (game.state === STATE.GAMEOVER) updateGameOver();
+    updateFade();
 }
 
 function drawBackground() {
@@ -535,13 +577,18 @@ function bindInput() {
     }, { passive: false });
 
     ui.action.addEventListener('click', () => {
-        if (game.state === STATE.MENU) goReady();
+        if (game.fade && game.fade.out) return;
+        if (game.state === STATE.MENU) fadeToReady();
         else if (game.state === STATE.PAUSED) setState(STATE.PLAYING);
-        else if (game.state === STATE.GAMEOVER && game.canRestart) goReady();
+        else if (game.state === STATE.GAMEOVER && game.canRestart) fadeToReady();
     });
 
     ui.pause.addEventListener('click', togglePause);
-    ui.restart.addEventListener('click', goReady);
+    ui.restart.addEventListener('click', () => {
+        if (game.fade && game.fade.out) return;
+        goReady(); // our own control: straight to Get Ready, fading in
+        startFade(false);
+    });
 
     const autoPause = () => {
         if (game.state === STATE.PLAYING) setState(STATE.PAUSED);
@@ -556,6 +603,7 @@ preload().then(() => {
     resetGame();
     bindInput();
     setState(STATE.MENU);
+    startFade(false);
     requestAnimationFrame(loop);
 }).catch(err => {
     console.error('Failed to load assets', err);
