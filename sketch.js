@@ -1,4 +1,4 @@
-console.log('[flappy] build 2026-12-06 v9');
+console.log('[flappy] build 2026-12-06 v9.1');
 
 // Gameplay values follow the original game's mechanics. Units are pixels at
 // the 2x art scale on a 288x512 playfield, and simulation steps (60 per second).
@@ -291,97 +291,6 @@ function refreshSoundButton() {
     ui.sound.setAttribute('aria-pressed', String(sound.enabled));
 }
 
-// ---------- Score digits: our own 6x9 pixel font, 4 px per cell ----------
-const DIGIT_ROWS = {
-    0: ['.####.', '##..##', '##..##', '##..##', '##..##', '##..##', '##..##', '##..##', '.####.'],
-    1: ['..##..', '.###..', '####..', '..##..', '..##..', '..##..', '..##..', '..##..', '######'],
-    2: ['.####.', '##..##', '....##', '...##.', '..##..', '.##...', '##....', '##....', '######'],
-    3: ['.####.', '##..##', '....##', '..###.', '....##', '....##', '....##', '##..##', '.####.'],
-    4: ['...##.', '..###.', '.####.', '##.##.', '##.##.', '######', '...##.', '...##.', '...##.'],
-    5: ['######', '##....', '##....', '#####.', '....##', '....##', '....##', '##..##', '.####.'],
-    6: ['.####.', '##..##', '##....', '#####.', '##..##', '##..##', '##..##', '##..##', '.####.'],
-    7: ['######', '....##', '....##', '...##.', '...##.', '..##..', '..##..', '..##..', '..##..'],
-    8: ['.####.', '##..##', '##..##', '.####.', '##..##', '##..##', '##..##', '##..##', '.####.'],
-    9: ['.####.', '##..##', '##..##', '##..##', '.#####', '....##', '....##', '##..##', '.####.'],
-};
-const DIGIT = { cols: 6, rows: 9, cell: 4, gap: 2, outline: 2, shadow: 3 };
-const INK = '#2e2533';
-
-// Draws a number centred on (cx, cy) in playfield pixels, snapping every
-// cell to whole screen pixels so the digits stay sharp at any scale.
-function drawNumber(value, cx, cy) {
-    const text = String(value);
-    const width = DIGIT.cols * DIGIT.cell;
-    const height = DIGIT.rows * DIGIT.cell;
-    const total = text.length * width + (text.length - 1) * DIGIT.gap;
-    const x0 = Math.round(cx - total / 2);
-    const y0 = Math.round(cy - height / 2);
-    const cells = [];
-    [...text].forEach((ch, i) => {
-        DIGIT_ROWS[ch].forEach((row, r) => {
-            for (let c = 0; c < row.length; c++) {
-                if (row[c] === '#') cells.push([x0 + i * (width + DIGIT.gap) + c * DIGIT.cell, y0 + r * DIGIT.cell]);
-            }
-        });
-    });
-    const kx = canvas.width / CONFIG.width;
-    const ky = canvas.height / CONFIG.height;
-    const rect = (x, y, w, h) => {
-        const X = Math.round(x * kx);
-        const Y = Math.round(y * ky);
-        ctx.fillRect(X, Y, Math.round((x + w) * kx) - X, Math.round((y + h) * ky) - Y);
-    };
-    const o = DIGIT.outline;
-    const s = DIGIT.cell;
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = INK;
-    for (const [x, y] of cells) rect(x - o, y - o + DIGIT.shadow, s + 2 * o, s + 2 * o); // drop shadow
-    for (const [x, y] of cells) rect(x - o, y - o, s + 2 * o, s + 2 * o);                // outline
-    ctx.fillStyle = '#fff';
-    for (const [x, y] of cells) rect(x, y, s, s);
-    ctx.restore();
-}
-
-// The same digits as a small SVG, for the score card (sharp at any scale).
-function numberSVG(value, cell = 2.5) {
-    const ns = 'http://www.w3.org/2000/svg';
-    const text = String(value);
-    const o = 1.5;            // outline
-    const shadow = 1.5;
-    const gap = cell * 0.5;
-    const digitW = DIGIT.cols * cell;
-    const width = text.length * digitW + (text.length - 1) * gap + 2 * o;
-    const height = DIGIT.rows * cell + 2 * o + shadow;
-    const svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-    svg.setAttribute('width', width);
-    svg.setAttribute('height', height);
-    svg.setAttribute('shape-rendering', 'crispEdges');
-    svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', text);
-    const layers = [[INK, shadow, o], [INK, 0, o], ['#fff', 0, 0]]; // shadow, outline, fill
-    for (const [fill, dy, grow] of layers) {
-        const g = document.createElementNS(ns, 'g');
-        g.setAttribute('fill', fill);
-        [...text].forEach((ch, i) => {
-            DIGIT_ROWS[ch].forEach((row, r) => {
-                for (let c = 0; c < row.length; c++) {
-                    if (row[c] !== '#') continue;
-                    const rect = document.createElementNS(ns, 'rect');
-                    rect.setAttribute('x', o + i * (digitW + gap) + c * cell - grow);
-                    rect.setAttribute('y', o + r * cell - grow + dy);
-                    rect.setAttribute('width', cell + 2 * grow);
-                    rect.setAttribute('height', cell + 2 * grow);
-                    g.appendChild(rect);
-                }
-            });
-        });
-        svg.appendChild(g);
-    }
-    return svg;
-}
-
 const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
 
@@ -656,8 +565,8 @@ function fillScoreCard() {
     if (tier) ui.medal.dataset.tier = tier;
     else delete ui.medal.dataset.tier;
     ui.medalName.textContent = tier || 'No medal';
-    ui.cardScore.replaceChildren(numberSVG(game.score));
-    ui.cardBest.replaceChildren(numberSVG(game.best));
+    ui.cardScore.textContent = game.score;
+    ui.cardBest.textContent = game.best;
     ui.newBest.hidden = !game.newBest;
 }
 
@@ -928,11 +837,20 @@ function drawGround() {
 }
 
 // Like the original, the score is centred on (144, 100) and is hidden once the
-// game-over screen appears. The digits are our own pixel font.
+// game-over screen appears.
 function drawScore() {
     if (game.state === STATE.MENU) return;
     if (game.state === STATE.GAMEOVER && game.stateSteps >= CONFIG.timing.gameOverDelay) return;
-    drawNumber(game.score, CONFIG.width / 2, 100);
+    ctx.font = '56px "flappy", sans-serif';
+    ctx.textBaseline = 'alphabetic';
+    const text = game.score.toString();
+    const m = ctx.measureText(text);
+    const x = (CONFIG.width - m.width) / 2;
+    const y = 100 + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
+    ctx.fillStyle = 'black';
+    ctx.fillText(text, x + 3, y + 3);
+    ctx.fillStyle = 'white';
+    ctx.fillText(text, x, y);
 }
 
 function drawFlash() {

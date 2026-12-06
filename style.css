@@ -335,11 +335,13 @@ body {
 .stats dd {
     margin: 0;
     text-align: right;
-    line-height: 0;
-}
-
-.stats dd svg {
-    display: inline-block;
+    font-size: 26px;
+    line-height: 1;
+    color: #fff;
+    text-shadow:
+        -2px -2px 0 var(--ink), 0 -2px 0 var(--ink), 2px -2px 0 var(--ink),
+        -2px 0 0 var(--ink), 2px 0 0 var(--ink),
+        -2px 2px 0 var(--ink), 0 2px 0 var(--ink), 2px 2px 0 var(--ink);
 }
 
 .badge {
