@@ -691,6 +691,7 @@ function press() {
 function togglePause() {
     if (game.state === STATE.PLAYING) setState(STATE.PAUSED);
     else if (game.state === STATE.PAUSED) setState(STATE.PLAYING);
+    saveRun();
 }
 
 const SIM_STEP = 1000 / 60;
@@ -811,6 +812,7 @@ function step() {
     updateFlash();
     if (game.state === STATE.GAMEOVER) updateGameOver();
     updateFade();
+    if (game.stateSteps % 30 === 0) saveRun();
 }
 
 function drawBackground() {
@@ -872,6 +874,70 @@ function render() {
     drawGround();
     drawFlash();
 }
+
+// ---------- Carrying a run over to another tab ----------
+// A run in progress is kept in the browser's storage (twice a second, and
+// when the page is hidden or closed). A page that opens the game in a new
+// tab leaves a fresh time stamp under "resume:<this page's path>"; seeing
+// one, the game comes back paused at the same spot.
+const LIVE_KEY = 'flappy.live';
+const BIRD_FIELDS = ['x', 'y', 'velocity', 'gravity', 'angle', 'spin', 'spinAccel', 'dead', 'hovering', 'bobAngle', 'bobOffset'];
+const WING_FIELDS = ['loop', 'frameTime', 'timer', 'index', 'done'];
+
+function saveRun() {
+    const running = game.state === STATE.PLAYING || game.state === STATE.PAUSED;
+    const run = running ? {
+        bird: Object.fromEntries(BIRD_FIELDS.map(k => [k, game.bird[k]])),
+        wings: Object.fromEntries(WING_FIELDS.map(k => [k, game.bird.wings[k]])),
+        pipes: game.pipes,
+        pipesHidden: game.pipesHidden,
+        score: game.score,
+        speed: game.speed,
+        groundOffset: game.groundOffset,
+    } : null;
+    writeStorage(LIVE_KEY, JSON.stringify(run));
+}
+
+function wantsResume() {
+    try {
+        const key = 'resume:' + location.pathname;
+        const at = Number(localStorage.getItem(key));
+        localStorage.removeItem(key);
+        return at > 0 && Date.now() - at < 60000;
+    } catch (e) {
+        return false;
+    }
+}
+
+// Returns true if a kept run was put back (paused).
+function resumeRun() {
+    try {
+        const run = JSON.parse(readStorage(LIVE_KEY));
+        if (!run || !Array.isArray(run.pipes) || run.pipes.length !== 3) return false;
+        Object.assign(game.bird, run.bird);
+        Object.assign(game.bird.wings, run.wings);
+        game.pipes = run.pipes;
+        game.pipesHidden = run.pipesHidden;
+        game.score = run.score;
+        game.speed = run.speed;
+        game.groundOffset = run.groundOffset;
+        setState(STATE.PAUSED);
+        return true;
+    } catch (e) {
+        resetGame();
+        return false;
+    }
+}
+
+// Looking away pauses the run: another tab or window, or a click outside the game.
+function autoPause() {
+    if (game.state === STATE.PLAYING) setState(STATE.PAUSED);
+    saveRun();
+}
+
+window.addEventListener('pagehide', saveRun);
+window.addEventListener('blur', autoPause);
+document.addEventListener('visibilitychange', () => { if (document.hidden) autoPause(); });
 
 function loop(now) {
     if (!lastTime) lastTime = now;
@@ -1000,7 +1066,7 @@ refreshSoundButton();
 preload().then(() => {
     resetGame();
     bindInput();
-    setState(STATE.MENU);
+    if (!(wantsResume() && resumeRun())) setState(STATE.MENU);
     startFade(false);
     requestAnimationFrame(loop);
 }).catch(err => {
