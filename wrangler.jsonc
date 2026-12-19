@@ -1,0 +1,11 @@
+// Cloudflare Workers settings: the game is served as it is, straight from
+// the files in this folder (no build). .assetsignore lists what is kept out.
+{
+  "name": "flappy-bird",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./",
+    // a page that isn't there gets 404.html
+    "not_found_handling": "404-page"
+  }
+}
