@@ -660,6 +660,7 @@ function updateFade() {
 function startPlaying() {
     setState(STATE.PLAYING);
     game.bird.flap();
+    tellSite('start', { best: game.best, text: 'New flight (best ' + game.best + ')', state: runState() });
 }
 
 // Space, click or tap on the playfield.
@@ -712,6 +713,7 @@ function updatePipes() {
     if (game.speed > 0 && game.pipesHidden <= 0 && (pipes[0].x === game.bird.x || pipes[0].x === game.bird.x - 1)) {
         game.score++;
         playSound('point');
+        tellSite('progress', { score: game.score, best: game.best, text: 'Scored ' + game.score + ' (best ' + game.best + ')', state: runState() });
     }
     if (pipes[0].x < -p.width) {
         pipes[0].x = pipes[1].x;
@@ -769,6 +771,36 @@ function crash(kind) {
     if (game.newBest) writeStorage('flappy.best', String(game.best));
     game.lastEntry = game.score > 0 ? recordScore(game.score) : null;
     setState(STATE.GAMEOVER);
+    const medal = medalFor(game.score);
+    tellSite('over', {
+        result: 'crash', score: game.score, best: game.best, newBest: game.newBest, hit: kind, medal: medal,
+        text: 'Crashed into ' + (kind === 'pipe' ? 'a pipe' : 'the ground') + ' at ' + game.score + (game.newBest ? ', a new best' : ' (best ' + game.best + ')') + (medal ? ', ' + medal + ' medal' : ''),
+        state: runState(),
+    });
+}
+
+// Tells the page around the game (the site's game player), if any, what
+// happens: for its commentary. Played in a tab of its own, nothing is sent.
+const GAME_ID = 'flappy-bird';
+
+function tellSite(event, detail) {
+    if (window.parent === window) return; // (played in a tab of its own: no one to tell)
+    try { window.parent.postMessage({ type: 'game-event', game: GAME_ID, event: event, detail: detail || {} }, location.origin); } catch (e) {}
+}
+
+// The run in a line, for advice: score, best, and the bird against the next pipe's gap.
+function runState() {
+    const b = game.bird;
+    const s = CONFIG.bird.size;
+    const next = game.pipesHidden > 0 ? null : game.pipes.find(p => p.x + CONFIG.pipe.width >= b.x);
+    let where = 'no pipes yet';
+    if (next) {
+        const gapTop = next.lowerTop - CONFIG.pipe.gap;
+        const middle = b.y + s / 2 - (gapTop + CONFIG.pipe.gap / 2); // + is below the gap's middle
+        const ahead = Math.round(next.x - (b.x + s)); // from the bird's front edge
+        where = (ahead > 0 ? 'next gap ' + ahead + ' px ahead' : 'in a gap') + ', bird ' + Math.abs(Math.round(middle)) + ' px ' + (middle > 0 ? 'below' : 'above') + ' its middle';
+    }
+    return 'score ' + game.score + ', best ' + game.best + ', ' + where + ', ' + (b.dead ? 'crashed' : b.velocity < 0 ? 'rising' : 'falling');
 }
 
 function updateFlash() {
